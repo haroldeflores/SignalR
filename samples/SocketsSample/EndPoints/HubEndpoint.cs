@@ -1,117 +1,89 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
-using Channels;
 using Microsoft.AspNetCore.Sockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using SocketsSample.EndPoints.Hubs;
 using SocketsSample.Hubs;
 
 namespace SocketsSample
 {
-    public class HubEndpoint : RpcEndpoint, IHubConnectionContext
+    public class HubEndPoint<THub> : RpcEndpoint<THub>, IHubConnectionContext where THub : Hub
     {
-        private readonly ILogger<HubEndpoint> _logger;
-        private readonly IServiceProvider _serviceProvider;
+        private readonly AllClientProxy<THub> _all;
+        private readonly HubLifetimeManager<THub> _lifetimeManager;
 
-        public HubEndpoint(ILogger<HubEndpoint> logger, ILogger<RpcEndpoint> jsonRpcLogger, IServiceProvider serviceProvider)
-            : base(jsonRpcLogger, serviceProvider)
+        public HubEndPoint(HubLifetimeManager<THub> lifetimeManager,
+                           InvocationAdapterRegistry registry,
+                           ILoggerFactory loggerFactory,
+                           IServiceScopeFactory serviceScopeFactory)
+            : base(registry, loggerFactory, serviceScopeFactory)
         {
-            _logger = logger;
-            _serviceProvider = serviceProvider;
-            All = new AllClientProxy(this);
+            _lifetimeManager = lifetimeManager;
+            _all = new AllClientProxy<THub>(_lifetimeManager);
         }
 
-        public IClientProxy All { get; }
+        public virtual IClientProxy All => _all;
 
-        public IClientProxy Client(string connectionId)
+        public virtual IClientProxy Client(string connectionId)
         {
-            return new SingleClientProxy(this, connectionId);
+            return new SingleClientProxy<THub>(_lifetimeManager, connectionId);
         }
 
-        protected override void Initialize(Connection connection, object endpoint)
+        public virtual IClientProxy Group(string groupName)
         {
-            var hub = (Hub)endpoint;
+            return new GroupProxy<THub>(_lifetimeManager, groupName);
+        }
+
+        public virtual IClientProxy User(string userId)
+        {
+            return new UserProxy<THub>(_lifetimeManager, userId);
+        }
+
+        public override async Task OnConnected(Connection connection)
+        {
+            try
+            {
+                await _lifetimeManager.OnConnectedAsync(connection);
+
+                using (var scope = _serviceScopeFactory.CreateScope())
+                {
+                    var hub = scope.ServiceProvider.GetService<THub>() ?? Activator.CreateInstance<THub>();
+                    Initialize(connection, hub);
+                    await hub.OnConnectedAsync();
+                }
+
+                await base.OnConnected(connection);
+            }
+            finally
+            {
+                using (var scope = _serviceScopeFactory.CreateScope())
+                {
+                    var hub = scope.ServiceProvider.GetService<THub>() ?? Activator.CreateInstance<THub>();
+                    Initialize(connection, hub);
+                    await hub.OnDisconnectedAsync();
+                }
+
+                await _lifetimeManager.OnDisconnectedAsync(connection);
+            }
+        }
+
+        protected override void BeforeInvoke(Connection connection, THub endpoint)
+        {
+            Initialize(connection, endpoint);
+        }
+
+        private void Initialize(Connection connection, THub endpoint)
+        {
+            var hub = endpoint;
             hub.Clients = this;
-            hub.Context = new HubCallerContext(connection.ConnectionId, connection.User);
-
-            base.Initialize(connection, endpoint);
+            hub.Context = new HubCallerContext(connection);
+            hub.Groups = new GroupManager<THub>(connection, _lifetimeManager);
         }
 
-        protected override void DiscoverEndpoints()
+        protected override void AfterInvoke(Connection connection, THub endpoint)
         {
-            // Register the chat hub
-            RegisterRPCEndPoint(typeof(Chat));
-        }
-
-        private class AllClientProxy : IClientProxy
-        {
-            private readonly HubEndpoint _endPoint;
-
-            public AllClientProxy(HubEndpoint endPoint)
-            {
-                _endPoint = endPoint;
-            }
-
-            public Task Invoke(string method, params object[] args)
-            {
-                // REVIEW: Thread safety
-                var tasks = new List<Task>(_endPoint.Connections.Count);
-                var message = new InvocationDescriptor
-                {
-                    Method = method,
-                    Arguments = args
-                };
-
-                // TODO: serialize once per format by providing a different stream?
-                foreach (var connection in _endPoint.Connections)
-                {
-
-                    var invocationAdapter =
-                        _endPoint._serviceProvider
-                            .GetRequiredService<InvocationAdapterRegistry>()
-                            .GetInvocationAdapter((string)connection.Metadata["formatType"]);
-
-                    tasks.Add(invocationAdapter.WriteInvocationDescriptor(message, connection.Channel.GetStream()));
-                }
-
-                return Task.WhenAll(tasks);
-            }
-        }
-
-        private class SingleClientProxy : IClientProxy
-        {
-            private readonly string _connectionId;
-            private readonly HubEndpoint _endPoint;
-
-            public SingleClientProxy(HubEndpoint endPoint, string connectionId)
-            {
-                _endPoint = endPoint;
-                _connectionId = connectionId;
-            }
-
-            public Task Invoke(string method, params object[] args)
-            {
-                var connection = _endPoint.Connections[_connectionId];
-
-                var invocationAdapter =
-                    _endPoint._serviceProvider
-                        .GetRequiredService<InvocationAdapterRegistry>()
-                        .GetInvocationAdapter((string)connection.Metadata["formatType"]);
-
-                if (_endPoint._logger.IsEnabled(LogLevel.Debug))
-                {
-                    _endPoint._logger.LogDebug("Outgoing RPC invocation method '{methodName}'", method);
-                }
-
-                var message = new InvocationDescriptor
-                {
-                    Method = method,
-                    Arguments = args
-                };
-
-                return invocationAdapter.WriteInvocationDescriptor(message, connection.Channel.GetStream());
-            }
+            // Poison the hub make sure it can't be used after invocation
         }
     }
 }
