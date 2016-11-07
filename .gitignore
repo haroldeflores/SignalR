@@ -30,6 +30,7 @@ runtimes/
 .build/
 .testPublish/
 launchSettings.json
+node_modules/
 *.tmp
 *.nuget.props
 *.nuget.targets
