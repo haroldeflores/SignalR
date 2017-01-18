@@ -3,7 +3,16 @@
     "compilerOptions": {
         "module": "umd",
         "target": "es6",
+        "sourceMap": true,
+        "emitDecoratorMetadata": true,
+        "experimentalDecorators": true,
+        "removeComments": false,
+        "noImplicitAny": true,
+        "suppressImplicitAnyIndexErrors": true,
         "outDir": "../../artifacts/lib/signalr-client-modules"
     },
-    "include": [ "*.ts" ]
+    "include": [
+        "./**/*",
+        "../../typings/*"
+    ]
 }
