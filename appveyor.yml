@@ -8,7 +8,7 @@ branches:
     - dev
     - /^(.*\/)?ci-.*$/
 build_script:
-  - ps: .\build.ps1
+  - build.cmd --quiet verify
 install:
   - set PATH=C:\Python27\scripts;%PATH%
   - pip install autobahntestsuite

@@ -75,10 +75,9 @@ namespace Microsoft.AspNetCore.Sockets.Formatters.Tests
         public void WriteInvalidMessages()
         {
             var message = new Message(new byte[0], MessageType.Binary, endOfMessage: false);
-            var ex = Assert.Throws<ArgumentException>(() =>
+            var ex = Assert.Throws<InvalidOperationException>(() =>
                 MessageFormatter.TryFormatMessage(message, Span<byte>.Empty, MessageFormat.Text, out var written));
-            Assert.Equal($"Cannot format message where endOfMessage is false using this format{Environment.NewLine}Parameter name: message", ex.Message);
-            Assert.Equal("message", ex.ParamName);
+            Assert.Equal("Cannot format message where endOfMessage is false using this format", ex.Message);
         }
 
         [Theory]
