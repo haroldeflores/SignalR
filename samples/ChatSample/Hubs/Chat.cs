@@ -1,50 +1,35 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
 
 namespace ChatSample.Hubs
 {
     // TODO: Make this work
     [Authorize]
-    public class Chat : HubWithPresence
+    public class Chat : Hub
     {
-        public Chat(IUserTracker<Chat> userTracker)
-            : base(userTracker)
-        {
-        }
-
-        public override async Task OnConnectedAsync()
+        public override Task OnConnectedAsync()
         {
             if (!Context.User.Identity.IsAuthenticated)
             {
                 Context.Connection.Dispose();
-                return;
-            }
-
-            await Clients.Client(Context.ConnectionId).InvokeAsync("SetUsersOnline", await GetUsersOnline());
-            await base.OnConnectedAsync();
-        }
-
-        public override Task OnUserJoined(UserDetails user)
-        {
-            if (user.ConnectionId != Context.ConnectionId)
-            {
-                return Clients.Client(Context.ConnectionId).InvokeAsync("UserJoined", user);
             }
 
             return Task.CompletedTask;
         }
 
-        public override Task OnUserLeft(UserDetails user)
+        public override Task OnDisconnectedAsync(Exception ex)
         {
-            return Clients.Client(Context.ConnectionId).InvokeAsync("UserLeft", user);
+            return Task.CompletedTask;
         }
 
         public async Task Send(string message)
         {
-            await Clients.All.InvokeAsync("Send", Context.User.Identity.Name, message);
+            await Clients.All.InvokeAsync("Send", $"{Context.User.Identity.Name}: {message}");
         }
     }
 }
