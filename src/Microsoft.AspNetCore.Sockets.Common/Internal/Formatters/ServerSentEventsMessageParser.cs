@@ -13,6 +13,7 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
     {
         private const byte ByteCR = (byte)'\r';
         private const byte ByteLF = (byte)'\n';
+        private const byte ByteColon = (byte)':';
         private const byte ByteT = (byte)'T';
         private const byte ByteB = (byte)'B';
         private const byte ByteC = (byte)'C';
@@ -21,6 +22,8 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
         private static byte[] _dataPrefix = Encoding.UTF8.GetBytes("data: ");
         private static byte[] _sseLineEnding = Encoding.UTF8.GetBytes("\r\n");
         private static byte[] _newLine = Encoding.UTF8.GetBytes(Environment.NewLine);
+
+        private readonly static int _messageTypeLineLength = "data: X\r\n".Length;
 
         private InternalParseState _internalParserState = InternalParseState.ReadMessageType;
         private List<byte[]> _data = new List<byte[]>();
@@ -32,14 +35,12 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
             examined = buffer.End;
             message = new Message();
             var reader = new ReadableBufferReader(buffer);
-            _messageType = MessageType.Text;
 
             var start = consumed;
             var end = examined;
 
             while (!reader.End)
             {
-
                 if (ReadCursorOperations.Seek(start, end, out var lineEnd, ByteLF) == -1)
                 {
                     // For the case of  data: Foo\r\n\r\<Anytine except \n>
@@ -64,6 +65,14 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
                     throw new FormatException("There was an error in the frame format");
                 }
 
+                // Skip comments
+                if (line[0] == ByteColon)
+                {
+                    start = lineEnd;
+                    consumed = lineEnd;
+                    continue;
+                }
+
                 if (IsMessageEnd(line))
                 {
                     _internalParserState = InternalParseState.ReadEndOfMessage;
@@ -83,10 +92,14 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
                     EnsureStartsWithDataPrefix(line);
                 }
 
+                var payload = Array.Empty<byte>();
                 switch (_internalParserState)
                 {
                     case InternalParseState.ReadMessageType:
-                        _messageType = GetMessageType(line);
+                        EnsureStartsWithDataPrefix(line);
+
+
+                        _messageType = ParseMessageType(line);
 
                         _internalParserState = InternalParseState.ReadMessagePayload;
 
@@ -94,6 +107,7 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
                         consumed = lineEnd;
                         break;
                     case InternalParseState.ReadMessagePayload:
+                        EnsureStartsWithDataPrefix(line);
 
                         // Slice away the 'data: '
                         var payloadLength = line.Length - (_dataPrefix.Length + _sseLineEnding.Length);
@@ -104,42 +118,56 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
                         consumed = lineEnd;
                         break;
                     case InternalParseState.ReadEndOfMessage:
-                        if (_data.Count > 0)
+                        if (_data.Count == 1)
+                        {
+                            payload = _data[0];
+                        }
+                        else if (_data.Count > 1)
                         {
                             // Find the final size of the payload
                             var payloadSize = 0;
                             foreach (var dataLine in _data)
                             {
-                                payloadSize += dataLine.Length + _newLine.Length;
+                                payloadSize += dataLine.Length;
                             }
 
-                            // Allocate space in the paylod buffer for the data and the new lines. 
-                            // Subtract newLine length because we don't want a trailing newline. 
-                            var payload = new byte[payloadSize - _newLine.Length];
+                            if (_messageType != MessageType.Binary)
+                            {
+                                payloadSize += _newLine.Length*_data.Count;
+
+                                // Allocate space in the paylod buffer for the data and the new lines.
+                                // Subtract newLine length because we don't want a trailing newline.
+                                payload = new byte[payloadSize - _newLine.Length];
+                            }
+                            else
+                            {
+                                payload = new byte[payloadSize];
+                            }
 
                             var offset = 0;
                             foreach (var dataLine in _data)
                             {
                                 dataLine.CopyTo(payload, offset);
                                 offset += dataLine.Length;
-                                if (offset < payload.Length)
+                                if (offset < payload.Length && _messageType != MessageType.Binary)
                                 {
                                     _newLine.CopyTo(payload, offset);
                                     offset += _newLine.Length;
                                 }
                             }
-                            message = new Message(payload, _messageType);
-                        }
-                        else
-                        {
-                            // Empty message
-                            message = new Message(Array.Empty<byte>(), _messageType);
                         }
 
+                        if (_messageType == MessageType.Binary)
+                        {
+                            payload = MessageFormatUtils.DecodePayload(payload);
+                        }
+
+                        message = new Message(payload, _messageType);
                         consumed = lineEnd;
                         examined = consumed;
                         return ParseResult.Completed;
                 }
+
                 if (reader.Peek() == ByteCR)
                 {
                     _internalParserState = InternalParseState.ReadEndOfMessage;
@@ -177,9 +205,12 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
             return line.Length == _sseLineEnding.Length && line.SequenceEqual(_sseLineEnding);
         }
 
-        private MessageType GetMessageType(ReadOnlySpan<byte> line)
+        private MessageType ParseMessageType(ReadOnlySpan<byte> line)
         {
-            EnsureStartsWithDataPrefix(line);
+            if (line.Length != _messageTypeLineLength)
+            {
+                throw new FormatException("Expected a data format message of the form 'data: <MesssageType>'");
+            }
 
             // Skip the "data: " part of the line
             var type = line[_dataPrefix.Length];
@@ -188,7 +219,7 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Formatters
                 case ByteT:
                     return MessageType.Text;
                 case ByteB:
-                    throw new NotSupportedException("Support for binary messages has not been implemented yet");
+                    return MessageType.Binary;
                 case ByteC:
                     return MessageType.Close;
                 case ByteE:

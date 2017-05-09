@@ -1,12 +1,11 @@
-﻿// Copyright (c) .NET Foundation. All rights reserved.
+// Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Pipelines;
-using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Sockets;
 
 namespace SocialWeather
@@ -23,6 +22,7 @@ namespace SocialWeather
 
         public void OnConnectedAsync(Connection connection)
         {
+            connection.Metadata[ConnectionMetadataNames.Format] = "json";
             _connectionList.Add(connection);
         }
 
@@ -35,10 +35,17 @@ namespace SocialWeather
         {
             foreach (var connection in _connectionList)
             {
-                var formatter = _formatterResolver.GetFormatter<T>(connection.Metadata.Get<string>("formatType"));
+                var formatter = _formatterResolver.GetFormatter<T>(connection.Metadata.Get<string>(ConnectionMetadataNames.Format));
                 var ms = new MemoryStream();
                 await formatter.WriteAsync(data, ms);
-                await connection.Transport.Output.WriteAsync(new Message(ms.ToArray(), MessageType.Binary, endOfMessage: true));
+
+                var context = (HttpContext)connection.Metadata[ConnectionMetadataNames.HttpContext];
+                var format =
+                    string.Equals(context.Request.Query["format"], "binary", StringComparison.OrdinalIgnoreCase)
+                        ? MessageType.Binary
+                        : MessageType.Text;
+
+                connection.Transport.Output.TryWrite(new Message(ms.ToArray(), format, endOfMessage: true));
             }
         }
 
