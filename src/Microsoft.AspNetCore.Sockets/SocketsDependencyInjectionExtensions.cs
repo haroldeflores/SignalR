@@ -9,12 +9,10 @@ namespace Microsoft.Extensions.DependencyInjection
 {
     public static class SocketsDependencyInjectionExtensions
     {
-        public static IServiceCollection AddSockets(this IServiceCollection services)
+        public static IServiceCollection AddSocketsCore(this IServiceCollection services)
         {
-            services.AddRouting();
             services.TryAddSingleton<ConnectionManager>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, SocketsApplicationLifetimeService>());
-            services.TryAddSingleton<HttpConnectionDispatcher>();
             return services;
         }
     }
