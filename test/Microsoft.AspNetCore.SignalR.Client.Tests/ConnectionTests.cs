@@ -2,13 +2,17 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.Formatting;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Client.Tests;
 using Microsoft.AspNetCore.SignalR.Tests.Common;
+using Microsoft.AspNetCore.Sockets.Internal.Formatters;
+using Microsoft.AspNetCore.Sockets.Tests.Internal;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.Protected;
@@ -152,7 +156,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 releaseDisposeTcs.SetResult(null);
                 await disposeTask.OrTimeout();
 
-                transport.Verify(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()), Times.Never);
+                transport.Verify(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()), Times.Never);
             }
         }
 
@@ -161,7 +165,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
         {
             var connection = new Connection(new Uri("http://fakeuri.org/"));
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                async () => await connection.SendAsync(new byte[0]));
+                async () => await connection.SendAsync(new byte[0], MessageType.Binary));
             Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
         }
 
@@ -185,7 +189,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 await connection.DisposeAsync();
 
                 var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                    async () => await connection.SendAsync(new byte[0]));
+                    async () => await connection.SendAsync(new byte[0], MessageType.Binary));
                 Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
             }
         }
@@ -234,7 +238,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 });
 
             var mockTransport = new Mock<ITransport>();
-            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()))
+            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()))
                 .Returns(Task.FromException(new InvalidOperationException("Transport failed to start")));
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
@@ -332,9 +336,9 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 });
 
             var mockTransport = new Mock<ITransport>();
-            IChannelConnection<SendMessage, byte[]> channel = null;
-            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()))
-                .Returns<Uri, IChannelConnection<SendMessage, byte[]>>((url, c) =>
+            IChannelConnection<SendMessage, Message> channel = null;
+            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()))
+                .Returns<Uri, IChannelConnection<SendMessage, Message>>((url, c) =>
                 {
                     channel = c;
                     return Task.CompletedTask;
@@ -344,7 +348,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 {
                     // The connection is now in the Disconnected state so the Received event for
                     // this message should not be raised
-                    channel.Output.TryWrite(Array.Empty<byte>());
+                    channel.Output.TryWrite(new Message());
                     channel.Output.TryComplete();
                     return Task.CompletedTask;
                 });
@@ -353,7 +357,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
             {
                 var connection = new Connection(new Uri("http://fakeuri.org/"));
                 var receivedInvoked = false;
-                connection.Received += (m) => receivedInvoked = true;
+                connection.Received += (m, t) => receivedInvoked = true;
 
                 await connection.StartAsync(new TestTransportFactory(mockTransport.Object), httpClient);
                 await connection.DisposeAsync();
@@ -374,9 +378,9 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 });
 
             var mockTransport = new Mock<ITransport>();
-            IChannelConnection<SendMessage, byte[]> channel = null;
-            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()))
-                .Returns<Uri, IChannelConnection<SendMessage, byte[]>>((url, c) =>
+            IChannelConnection<SendMessage, Message> channel = null;
+            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()))
+                .Returns<Uri, IChannelConnection<SendMessage, Message>>((url, c) =>
                 {
                     channel = c;
                     return Task.CompletedTask;
@@ -396,7 +400,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
 
                 var connection = new Connection(new Uri("http://fakeuri.org/"));
                 connection.Received +=
-                    async (m) =>
+                    async (m, t) =>
                     {
                         if (Interlocked.Increment(ref receivedInvocationCount) == 2)
                         {
@@ -407,8 +411,8 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 connection.Closed += e => closedTcs.SetResult(null);
 
                 await connection.StartAsync(new TestTransportFactory(mockTransport.Object), httpClient);
-                channel.Output.TryWrite(Array.Empty<byte>());
-                channel.Output.TryWrite(Array.Empty<byte>());
+                channel.Output.TryWrite(new Message());
+                channel.Output.TryWrite(new Message());
                 await allowDisposeTcs.Task.OrTimeout();
                 await connection.DisposeAsync();
                 Assert.Equal(2, receivedInvocationCount);
@@ -465,6 +469,8 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
         public async Task CanSendData()
         {
             var data = new byte[] { 1, 1, 2, 3, 5, 8 };
+            var message = new Message(data, MessageType.Binary);
+            var expectedPayload = FormatMessageToArray(message, MessageFormat.Binary);
 
             var sendTcs = new TaskCompletionSource<byte[]>();
             var mockHttpHandler = new Mock<HttpMessageHandler>();
@@ -487,9 +493,9 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 {
                     await connection.StartAsync(TransportType.LongPolling, httpClient);
 
-                    await connection.SendAsync(data);
+                    await connection.SendAsync(data, MessageType.Binary);
 
-                    Assert.Equal(data, await sendTcs.Task.OrTimeout());
+                    Assert.Equal(expectedPayload, await sendTcs.Task.OrTimeout());
                 }
                 finally
                 {
@@ -503,7 +509,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
         {
             var connection = new Connection(new Uri("http://fakeuri.org/"));
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                async () => await connection.SendAsync(new byte[0]));
+                async () => await connection.SendAsync(new byte[0], MessageType.Binary));
 
             Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
         }
@@ -534,7 +540,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 await connection.DisposeAsync();
 
                 var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                    async () => await connection.SendAsync(new byte[0]));
+                    async () => await connection.SendAsync(new byte[0], MessageType.Binary));
 
                 Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
             }
@@ -563,7 +569,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 await connection.StartAsync(TransportType.LongPolling, httpClient);
 
                 var exception = await Assert.ThrowsAsync<HttpRequestException>(
-                    async () => await connection.SendAsync(new byte[0]));
+                    async () => await connection.SendAsync(new byte[0], MessageType.Binary));
 
                 await connection.DisposeAsync();
             }
@@ -583,9 +589,9 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
 
                     if (request.Method == HttpMethod.Get)
                     {
-                        content = "42";
+                        content = "T2:T:42;";
                     }
-                    return ResponseUtils.CreateResponse(HttpStatusCode.OK, content);
+                    return ResponseUtils.CreateResponse(HttpStatusCode.OK, MessageFormatter.TextContentType, content);
                 });
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
@@ -594,7 +600,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 try
                 {
                     var receiveTcs = new TaskCompletionSource<string>();
-                    connection.Received += (data) => receiveTcs.TrySetResult(Encoding.UTF8.GetString(data));
+                    connection.Received += (data, format) => receiveTcs.TrySetResult(Encoding.UTF8.GetString(data));
                     connection.Closed += e =>
                         {
                             if (e != null)
@@ -648,7 +654,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                     await closeTcs.Task.OrTimeout();
 
                     var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                        async () => await connection.SendAsync(new byte[0]));
+                        async () => await connection.SendAsync(new byte[0], MessageType.Binary));
 
                     Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
                 }
@@ -657,6 +663,14 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                     await connection.DisposeAsync();
                 }
             }
+        }
+
+        private byte[] FormatMessageToArray(Message message, MessageFormat binary, int bufferSize = 1024)
+        {
+            var output = new ArrayOutput(bufferSize);
+            output.Append('B', TextEncoder.Utf8);
+            Assert.True(MessageFormatter.TryWriteMessage(message, output, binary));
+            return output.ToArray();
         }
     }
 }

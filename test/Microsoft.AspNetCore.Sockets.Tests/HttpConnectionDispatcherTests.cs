@@ -4,19 +4,20 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net.WebSockets;
 using System.Security.Claims;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.Internal;
 using Microsoft.AspNetCore.SignalR.Tests.Common;
+using Microsoft.AspNetCore.Sockets.Internal;
+using Microsoft.AspNetCore.WebSockets.Internal;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Extensions.WebSockets.Internal;
 using Xunit;
 
 namespace Microsoft.AspNetCore.Sockets.Tests
@@ -47,8 +48,9 @@ namespace Microsoft.AspNetCore.Sockets.Tests
 
             var id = Encoding.UTF8.GetString(ms.ToArray());
 
-            Assert.True(manager.TryGetConnection(id, out var connection));
-            Assert.Equal(id, connection.ConnectionId);
+            ConnectionState state;
+            Assert.True(manager.TryGetConnection(id, out state));
+            Assert.Equal(id, state.Connection.ConnectionId);
         }
 
         [Theory]
@@ -176,6 +178,35 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             }
         }
 
+        [Fact]
+        public async Task SendRequestsWithInvalidContentTypeAreRejected()
+        {
+            var manager = CreateConnectionManager();
+            var connectionState = manager.CreateConnection();
+            var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
+            using (var strm = new MemoryStream())
+            {
+                var context = new DefaultHttpContext();
+                var services = new ServiceCollection();
+                services.AddOptions();
+                services.AddEndPoint<TestEndPoint>();
+                context.Request.Path = "/foo";
+                context.Request.Method = "POST";
+                context.Request.QueryString = new QueryString($"?id={connectionState.Connection.ConnectionId}");
+                context.Request.ContentType = "text/plain";
+                context.Response.Body = strm;
+
+                var builder = new SocketBuilder(services.BuildServiceProvider());
+                builder.UseEndPoint<TestEndPoint>();
+                var app = builder.Build();
+                await dispatcher.ExecuteAsync(context, new HttpSocketOptions(), app);
+
+                Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+                await strm.FlushAsync();
+                Assert.Equal("'text/plain' is not a valid Content-Type for send requests.", Encoding.UTF8.GetString(strm.ToArray()));
+            }
+        }
+
         [Theory]
         [InlineData(TransportType.LongPolling, 204)]
         [InlineData(TransportType.WebSockets, 404)]
@@ -214,11 +245,11 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task CompletedEndPointEndsConnection()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
             SetTransport(context, TransportType.ServerSentEvents);
 
             var services = new ServiceCollection();
@@ -230,7 +261,8 @@ namespace Microsoft.AspNetCore.Sockets.Tests
 
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
 
-            bool exists = manager.TryGetConnection(connection.ConnectionId, out _);
+            ConnectionState removed;
+            bool exists = manager.TryGetConnection(state.Connection.ConnectionId, out removed);
             Assert.False(exists);
         }
 
@@ -238,10 +270,10 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task SynchronusExceptionEndsConnection()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
             SetTransport(context, TransportType.ServerSentEvents);
 
             var services = new ServiceCollection();
@@ -253,7 +285,8 @@ namespace Microsoft.AspNetCore.Sockets.Tests
 
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
 
-            bool exists = manager.TryGetConnection(connection.ConnectionId, out _);
+            ConnectionState removed;
+            bool exists = manager.TryGetConnection(state.Connection.ConnectionId, out removed);
             Assert.False(exists);
         }
 
@@ -261,11 +294,11 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task CompletedEndPointEndsLongPollingConnection()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
 
             var services = new ServiceCollection();
             services.AddEndPoint<ImmediatelyCompleteEndPoint>();
@@ -276,7 +309,8 @@ namespace Microsoft.AspNetCore.Sockets.Tests
 
             Assert.Equal(StatusCodes.Status204NoContent, context.Response.StatusCode);
 
-            bool exists = manager.TryGetConnection(connection.ConnectionId, out _);
+            ConnectionState removed;
+            bool exists = manager.TryGetConnection(state.Connection.ConnectionId, out removed);
             Assert.False(exists);
         }
 
@@ -284,11 +318,11 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task WebSocketTransportTimesOutWhenCloseFrameNotReceived()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
             SetTransport(context, TransportType.WebSockets);
 
             var services = new ServiceCollection();
@@ -310,12 +344,12 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task RequestToActiveConnectionId409ForStreamingTransports(TransportType transportType)
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context1 = MakeRequest("/foo", connection);
-            var context2 = MakeRequest("/foo", connection);
+            var context1 = MakeRequest("/foo", state);
+            var context2 = MakeRequest("/foo", state);
 
             SetTransport(context1, transportType);
             SetTransport(context2, transportType);
@@ -334,13 +368,16 @@ namespace Microsoft.AspNetCore.Sockets.Tests
 
             var webSocketTask = Task.CompletedTask;
 
-            var ws = (TestWebSocketConnectionFeature)context1.Features.Get<IHttpWebSocketFeature>();
+            var ws = (TestWebSocketConnectionFeature)context1.Features.Get<IHttpWebSocketConnectionFeature>();
             if (ws != null)
             {
-                await ws.Client.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+                webSocketTask = ws.Client.ExecuteAsync(frame => Task.CompletedTask);
+                await ws.Client.CloseAsync(new WebSocketCloseResult(WebSocketCloseStatus.NormalClosure), CancellationToken.None);
             }
 
             manager.CloseConnections();
+
+            await webSocketTask.OrTimeout();
 
             await request1.OrTimeout();
         }
@@ -349,12 +386,12 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task RequestToActiveConnectionIdKillsPreviousConnectionLongPolling()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context1 = MakeRequest("/foo", connection);
-            var context2 = MakeRequest("/foo", connection);
+            var context1 = MakeRequest("/foo", state);
+            var context2 = MakeRequest("/foo", state);
 
             var services = new ServiceCollection();
             services.AddEndPoint<TestEndPoint>();
@@ -368,7 +405,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             await request1;
 
             Assert.Equal(StatusCodes.Status204NoContent, context1.Response.StatusCode);
-            Assert.Equal(DefaultConnectionContext.ConnectionStatus.Active, connection.Status);
+            Assert.Equal(ConnectionState.ConnectionStatus.Active, state.Status);
 
             Assert.False(request2.IsCompleted);
 
@@ -383,12 +420,12 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task RequestToDisposedConnectionIdReturns404(TransportType transportType)
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
-            connection.Status = DefaultConnectionContext.ConnectionStatus.Disposed;
+            var state = manager.CreateConnection();
+            state.Status = ConnectionState.ConnectionStatus.Disposed;
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
             SetTransport(context, transportType);
 
             var services = new ServiceCollection();
@@ -407,11 +444,11 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task ConnectionStateSetToInactiveAfterPoll()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
 
             var services = new ServiceCollection();
             services.AddEndPoint<TestEndPoint>();
@@ -424,12 +461,12 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             var buffer = Encoding.UTF8.GetBytes("Hello World");
 
             // Write to the transport so the poll yields
-            await connection.Transport.Output.WriteAsync(buffer);
+            await state.Connection.Transport.Output.WriteAsync(new Message(buffer, MessageType.Text, endOfMessage: true));
 
             await task;
 
-            Assert.Equal(DefaultConnectionContext.ConnectionStatus.Inactive, connection.Status);
-            Assert.Null(connection.GetHttpContext());
+            Assert.Equal(ConnectionState.ConnectionStatus.Inactive, state.Status);
+            Assert.Null(state.RequestId);
 
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
         }
@@ -438,11 +475,11 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task BlockingConnectionWorksWithStreamingConnections()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
             SetTransport(context, TransportType.ServerSentEvents);
 
             var services = new ServiceCollection();
@@ -456,12 +493,13 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             var buffer = Encoding.UTF8.GetBytes("Hello World");
 
             // Write to the application
-            await connection.Application.Output.WriteAsync(buffer);
+            await state.Application.Output.WriteAsync(new Message(buffer, MessageType.Text, endOfMessage: true));
 
             await task;
 
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
-            bool exists = manager.TryGetConnection(connection.ConnectionId, out _);
+            ConnectionState removed;
+            bool exists = manager.TryGetConnection(state.Connection.ConnectionId, out removed);
             Assert.False(exists);
         }
 
@@ -469,11 +507,11 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task BlockingConnectionWorksWithLongPollingConnection()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
-            var context = MakeRequest("/foo", connection);
+            var context = MakeRequest("/foo", state);
 
             var services = new ServiceCollection();
             services.AddEndPoint<BlockingEndPoint>();
@@ -486,12 +524,13 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             var buffer = Encoding.UTF8.GetBytes("Hello World");
 
             // Write to the application
-            await connection.Application.Output.WriteAsync(buffer);
+            await state.Application.Output.WriteAsync(new Message(buffer, MessageType.Text, endOfMessage: true));
 
             await task;
 
             Assert.Equal(StatusCodes.Status204NoContent, context.Response.StatusCode);
-            bool exists = manager.TryGetConnection(connection.ConnectionId, out _);
+            ConnectionState removed;
+            bool exists = manager.TryGetConnection(state.Connection.ConnectionId, out removed);
             Assert.False(exists);
         }
 
@@ -499,7 +538,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task AttemptingToPollWhileAlreadyPollingReplacesTheCurrentPoll()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
 
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
 
@@ -510,16 +549,16 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             var app = builder.Build();
             var options = new HttpSocketOptions();
 
-            var context1 = MakeRequest("/foo", connection);
+            var context1 = MakeRequest("/foo", state);
             var task1 = dispatcher.ExecuteAsync(context1, options, app);
-            var context2 = MakeRequest("/foo", connection);
+            var context2 = MakeRequest("/foo", state);
             var task2 = dispatcher.ExecuteAsync(context2, options, app);
 
             // Task 1 should finish when request 2 arrives
             await task1.OrTimeout();
 
             // Send a message from the app to complete Task 2
-            await connection.Transport.Output.WriteAsync(Encoding.UTF8.GetBytes("Hello, World"));
+            await state.Connection.Transport.Output.WriteAsync(new Message(Encoding.UTF8.GetBytes("Hello, World"), MessageType.Text));
 
             await task2.OrTimeout();
 
@@ -527,14 +566,50 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             Assert.Equal(StatusCodes.Status204NoContent, context1.Response.StatusCode);
             Assert.Equal(string.Empty, GetContentAsString(context1.Response.Body));
             Assert.Equal(StatusCodes.Status200OK, context2.Response.StatusCode);
-            Assert.Equal("Hello, World", GetContentAsString(context2.Response.Body));
+            Assert.Equal("T12:T:Hello, World;", GetContentAsString(context2.Response.Body));
+        }
+
+        [Theory]
+        [InlineData(TextContentType, null, "T12:T:Hello, World;", "Hello, World", MessageType.Text)]
+        [InlineData(TextContentType, null, "T16:B:SGVsbG8sIFdvcmxk;", "Hello, World", MessageType.Binary)]
+        [InlineData(TextContentType, null, "T12:E:Hello, World;", "Hello, World", MessageType.Error)]
+        [InlineData(TextContentType, null, "T12:C:Hello, World;", "Hello, World", MessageType.Close)]
+        [InlineData(BinaryContentType, null, "QgAAAAAAAAAMAEhlbGxvLCBXb3JsZA==", "Hello, World", MessageType.Text)]
+        [InlineData(BinaryContentType, null, "QgAAAAAAAAAMAUhlbGxvLCBXb3JsZA==", "Hello, World", MessageType.Binary)]
+        [InlineData(BinaryContentType, null, "QgAAAAAAAAAMAkhlbGxvLCBXb3JsZA==", "Hello, World", MessageType.Error)]
+        [InlineData(BinaryContentType, null, "QgAAAAAAAAAMA0hlbGxvLCBXb3JsZA==", "Hello, World", MessageType.Close)]
+        public async Task SendPutsPayloadsInTheChannel(string contentType, string format, string encoded, string payload, MessageType type)
+        {
+            var messages = await RunSendTest(contentType, encoded, format);
+
+            Assert.Equal(1, messages.Count);
+            Assert.Equal(payload, Encoding.UTF8.GetString(messages[0].Payload));
+            Assert.Equal(type, messages[0].Type);
+        }
+
+        [Theory]
+        [InlineData(TextContentType, "T12:T:Hello, World;16:B:SGVsbG8sIFdvcmxk;5:E:Error;6:C:Closed;")]
+        [InlineData(BinaryContentType, "QgAAAAAAAAAMAEhlbGxvLCBXb3JsZAAAAAAAAAAMAUhlbGxvLCBXb3JsZAAAAAAAAAAFAkVycm9yAAAAAAAAAAYDQ2xvc2Vk")]
+        public async Task SendAllowsMultipleMessages(string contentType, string encoded)
+        {
+            var messages = await RunSendTest(contentType, encoded, format: null);
+
+            Assert.Equal(4, messages.Count);
+            Assert.Equal("Hello, World", Encoding.UTF8.GetString(messages[0].Payload));
+            Assert.Equal(MessageType.Text, messages[0].Type);
+            Assert.Equal("Hello, World", Encoding.UTF8.GetString(messages[1].Payload));
+            Assert.Equal(MessageType.Binary, messages[1].Type);
+            Assert.Equal("Error", Encoding.UTF8.GetString(messages[2].Payload));
+            Assert.Equal(MessageType.Error, messages[2].Type);
+            Assert.Equal("Closed", Encoding.UTF8.GetString(messages[3].Payload));
+            Assert.Equal(MessageType.Close, messages[3].Type);
         }
 
         [Fact]
         public async Task UnauthorizedConnectionFailsToStartEndPoint()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
             var context = new DefaultHttpContext();
             var services = new ServiceCollection();
@@ -552,7 +627,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             context.Request.Method = "GET";
             context.RequestServices = sp;
             var values = new Dictionary<string, StringValues>();
-            values["id"] = connection.ConnectionId;
+            values["id"] = state.Connection.ConnectionId;
             var qs = new QueryCollection(values);
             context.Request.Query = qs;
 
@@ -572,7 +647,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task AuthenticatedUserWithoutPermissionCausesForbidden()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
             var context = new DefaultHttpContext();
             var services = new ServiceCollection();
@@ -590,7 +665,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             context.Request.Method = "GET";
             context.RequestServices = sp;
             var values = new Dictionary<string, StringValues>();
-            values["id"] = connection.ConnectionId;
+            values["id"] = state.Connection.ConnectionId;
             var qs = new QueryCollection(values);
             context.Request.Query = qs;
 
@@ -612,7 +687,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task AuthorizedConnectionCanConnectToEndPoint()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
             var context = new DefaultHttpContext();
             var services = new ServiceCollection();
@@ -633,7 +708,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             context.Request.Method = "GET";
             context.RequestServices = sp;
             var values = new Dictionary<string, StringValues>();
-            values["id"] = connection.ConnectionId;
+            values["id"] = state.Connection.ConnectionId;
             var qs = new QueryCollection(values);
             context.Request.Query = qs;
             context.Response.Body = new MemoryStream();
@@ -648,12 +723,12 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             context.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "name") }));
 
             var endPointTask = dispatcher.ExecuteAsync(context, options, app);
-            await connection.Transport.Output.WriteAsync(Encoding.UTF8.GetBytes("Hello, World")).OrTimeout();
+            await state.Connection.Transport.Output.WriteAsync(new Message(Encoding.UTF8.GetBytes("Hello, World"), MessageType.Text)).OrTimeout();
 
             await endPointTask.OrTimeout();
 
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
-            Assert.Equal("Hello, World", GetContentAsString(context.Response.Body));
+            Assert.Equal("T12:T:Hello, World;", GetContentAsString(context.Response.Body));
         }
 
  
@@ -661,7 +736,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task AuthorizedConnectionWithAcceptedSchemesCanConnectToEndPoint()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
             var context = new DefaultHttpContext();
             var services = new ServiceCollection();
@@ -683,7 +758,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             context.Request.Method = "GET";
             context.RequestServices = sp;
             var values = new Dictionary<string, StringValues>();
-            values["id"] = connection.ConnectionId;
+            values["id"] = state.Connection.ConnectionId;
             var qs = new QueryCollection(values);
             context.Request.Query = qs;
             context.Response.Body = new MemoryStream();
@@ -698,19 +773,19 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             context.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "name") }));
 
             var endPointTask = dispatcher.ExecuteAsync(context, options, app);
-            await connection.Transport.Output.WriteAsync(Encoding.UTF8.GetBytes("Hello, World")).OrTimeout();
+            await state.Connection.Transport.Output.WriteAsync(new Message(Encoding.UTF8.GetBytes("Hello, World"), MessageType.Text)).OrTimeout();
 
             await endPointTask.OrTimeout();
 
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
-            Assert.Equal("Hello, World", GetContentAsString(context.Response.Body));
+            Assert.Equal("T12:T:Hello, World;", GetContentAsString(context.Response.Body));
         }
 
         [Fact]
         public async Task AuthorizedConnectionWithRejectedSchemesFailsToConnectToEndPoint()
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
             var context = new DefaultHttpContext();
             var services = new ServiceCollection();
@@ -732,7 +807,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             context.Request.Method = "GET";
             context.RequestServices = sp;
             var values = new Dictionary<string, StringValues>();
-            values["id"] = connection.ConnectionId;
+            values["id"] = state.Connection.ConnectionId;
             var qs = new QueryCollection(values);
             context.Request.Query = qs;
             context.Response.Body = new MemoryStream();
@@ -809,7 +884,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         private static async Task CheckTransportSupported(TransportType supportedTransports, TransportType transportType, int status)
         {
             var manager = CreateConnectionManager();
-            var connection = manager.CreateConnection();
+            var state = manager.CreateConnection();
             var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
             using (var strm = new MemoryStream())
             {
@@ -822,7 +897,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
                 context.Request.Path = "/foo";
                 context.Request.Method = "GET";
                 var values = new Dictionary<string, StringValues>();
-                values["id"] = connection.ConnectionId;
+                values["id"] = state.Connection.ConnectionId;
                 var qs = new QueryCollection(values);
                 context.Request.Query = qs;
 
@@ -844,13 +919,47 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             }
         }
 
-        private static DefaultHttpContext MakeRequest(string path, DefaultConnectionContext connection, string format = null)
+        private static async Task<List<Message>> RunSendTest(string contentType, string encoded, string format)
+        {
+            var manager = CreateConnectionManager();
+            var state = manager.CreateConnection();
+
+            var dispatcher = new HttpConnectionDispatcher(manager, new LoggerFactory());
+
+            var context = MakeRequest("/foo", state, format);
+            context.Request.Method = "POST";
+            context.Request.ContentType = contentType;
+
+            var services = new ServiceCollection();
+            services.AddEndPoint<TestEndPoint>();
+            var builder = new SocketBuilder(services.BuildServiceProvider());
+            builder.UseEndPoint<TestEndPoint>();
+            var app = builder.Build();
+
+            var buffer = contentType == BinaryContentType ?
+                Convert.FromBase64String(encoded) :
+                Encoding.UTF8.GetBytes(encoded);
+            var messages = new List<Message>();
+            using (context.Request.Body = new MemoryStream(buffer, writable: false))
+            {
+                await dispatcher.ExecuteAsync(context, new HttpSocketOptions(), app).OrTimeout();
+            }
+
+            while (state.Connection.Transport.Input.TryRead(out var message))
+            {
+                messages.Add(message);
+            }
+
+            return messages;
+        }
+
+        private static DefaultHttpContext MakeRequest(string path, ConnectionState state, string format = null)
         {
             var context = new DefaultHttpContext();
             context.Request.Path = path;
             context.Request.Method = "GET";
             var values = new Dictionary<string, StringValues>();
-            values["id"] = connection.ConnectionId;
+            values["id"] = state.Connection.ConnectionId;
             if (format != null)
             {
                 values["format"] = format;
@@ -866,7 +975,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             switch (transportType)
             {
                 case TransportType.WebSockets:
-                    context.Features.Set<IHttpWebSocketFeature>(new TestWebSocketConnectionFeature());
+                    context.Features.Set<IHttpWebSocketConnectionFeature>(new TestWebSocketConnectionFeature());
                     break;
                 case TransportType.ServerSentEvents:
                     context.Request.Headers["Accept"] = "text/event-stream";

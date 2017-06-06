@@ -1,5 +1,6 @@
 import { DataReceived, TransportClosed } from "./Common"
 import { IHttpClient } from "./HttpClient"
+import * as Formatters from "./Formatters";
 
 export enum TransportType {
     WebSockets,
@@ -102,15 +103,20 @@ export class ServerSentEventsTransport implements ITransport {
             try {
                 eventSource.onmessage = (e: MessageEvent) => {
                     if (this.onDataReceived) {
+                        // Parse the message
+                        let message;
                         try {
-                            console.log(`(SSE transport) data received: ${e.data}`);
-                            this.onDataReceived(e.data);
+                            message = Formatters.ServerSentEventsFormat.parse(e.data);
+                            console.log(`(SSE transport) data received: ${message.content}`);
                         } catch (error) {
                             if (this.onClosed) {
                                 this.onClosed(error);
                             }
                             return;
                         }
+
+                        // TODO: pass the whole message object along
+                        this.onDataReceived(message.content);
                     }
                 };
 
@@ -181,15 +187,22 @@ export class LongPollingTransport implements ITransport {
         pollXhr.onload = () => {
             if (pollXhr.status == 200) {
                 if (this.onDataReceived) {
+                    // Parse the messages
+                    let messages;
                     try {
-                        console.log(`(LongPolling transport) data received: ${pollXhr.response}`);
-                        this.onDataReceived(pollXhr.response);
+                        messages = Formatters.TextMessageFormat.parse(pollXhr.response);
                     } catch (error) {
                         if (this.onClosed) {
                             this.onClosed(error);
                         }
                         return;
                     }
+
+                    messages.forEach((message) => {
+                        console.log(`(LongPolling transport) data received: ${message.content}`);
+                        // TODO: pass the whole message object along
+                        this.onDataReceived(message.content)
+                    });
                 }
                 this.poll(url);
             }
@@ -243,5 +256,6 @@ const headers = new Map<string, string>();
 headers.set("Content-Type", "application/vnd.microsoft.aspnetcore.endpoint-messages.v1+text");
 
 async function send(httpClient: IHttpClient, url: string, data: any): Promise<void> {
-    await httpClient.post(url, data, headers);
+    let message = `T${data.length.toString()}:T:${data};`;
+    await httpClient.post(url, message, headers);
 }

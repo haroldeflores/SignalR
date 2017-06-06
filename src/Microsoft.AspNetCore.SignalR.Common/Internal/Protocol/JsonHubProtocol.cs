@@ -3,9 +3,8 @@
 
 using System;
 using System.Buffers;
-using System.Collections.Generic;
 using System.IO;
-using Microsoft.AspNetCore.Sockets.Internal.Formatters;
+using Microsoft.AspNetCore.Sockets;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -29,6 +28,8 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
         // ONLY to be used for application payloads (args, return values, etc.)
         private JsonSerializer _payloadSerializer;
 
+        public MessageType MessageType => MessageType.Text;
+
         /// <summary>
         /// Creates an instance of the <see cref="JsonHubProtocol"/> using the specified <see cref="JsonSerializer"/>
         /// to serialize application payloads (arguments, results, etc.). The serialization of the outer protocol can
@@ -45,22 +46,13 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
             _payloadSerializer = payloadSerializer;
         }
 
-        public bool TryParseMessages(ReadOnlySpan<byte> input, IInvocationBinder binder, out IList<HubMessage> messages)
+        public HubMessage ParseMessage(ReadOnlySpan<byte> input, IInvocationBinder binder)
         {
-            var reader = new BytesReader(input.ToArray());
-            messages = new List<HubMessage>();
-
-            var parser = new TextMessageParser();
-            while (parser.TryParseMessage(ref reader, out var payload))
+            // TODO: Need a span-native JSON parser!
+            using (var memoryStream = new MemoryStream(input.ToArray()))
             {
-                // TODO: Need a span-native JSON parser!
-                using (var memoryStream = new MemoryStream(payload.ToArray()))
-                {
-                    messages.Add(ParseMessage(memoryStream, binder));
-                }
+                return ParseMessage(memoryStream, binder);
             }
-
-            return messages.Count > 0;
         }
 
         public bool TryWriteMessage(HubMessage message, IOutput output)
@@ -71,7 +63,7 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
                 WriteMessage(message, memoryStream);
                 memoryStream.Flush();
 
-                return TextMessageFormatter.TryWriteMessage(memoryStream.ToArray(), output);
+                return output.TryWrite(memoryStream.ToArray());
             }
         }
 

@@ -3,7 +3,6 @@ import { IConnection } from "./IConnection"
 import { Connection } from "./Connection"
 import { TransportType } from "./Transports"
 import { Subject, Observable } from "./Observable"
-import * as Formatters from "./Formatters";
 
 const enum MessageType {
     Invocation = 1,
@@ -68,32 +67,25 @@ export class HubConnection {
             return;
         }
 
-        // Parse the messages
-        let messages = Formatters.TextMessageFormat.parse(data);
+        var message = JSON.parse(data);
+        switch (message.type) {
+            case MessageType.Invocation:
+                this.InvokeClientMethod(<InvocationMessage>message);
+                break;
+            case MessageType.Result:
+            case MessageType.Completion:
+                let callback = this.callbacks.get(message.invocationId);
+                if (callback != null) {
+                    callback(message);
 
-        for (var i = 0; i < messages.length; ++i) {
-            console.log(`Received message: ${messages[i]}`);
-
-            var message = JSON.parse(messages[i]);
-            switch (message.type) {
-                case MessageType.Invocation:
-                    this.InvokeClientMethod(<InvocationMessage>message);
-                    break;
-                case MessageType.Result:
-                case MessageType.Completion:
-                    let callback = this.callbacks.get(message.invocationId);
-                    if (callback != null) {
-                        callback(message);
-
-                        if (message.type == MessageType.Completion) {
-                            this.callbacks.delete(message.invocationId);
-                        }
+                    if (message.type == MessageType.Completion) {
+                        this.callbacks.delete(message.invocationId);
                     }
-                    break;
-                default:
-                    console.log("Invalid message type: " + data);
-                    break;
-            }
+                }
+                break;
+            default:
+                console.log("Invalid message type: " + data);
+                break;
         }
     }
 
@@ -146,7 +138,7 @@ export class HubConnection {
                 if (completionMessage.error) {
                     subject.error(new Error(completionMessage.error));
                 }
-                else if (completionMessage.result) {
+                else if(completionMessage.result) {
                     subject.error(new Error("Server provided a result in a completion response to a streamed invocation."));
                 }
                 else {
@@ -159,10 +151,8 @@ export class HubConnection {
             }
         });
 
-        // TODO: separate conversion to enable different data formats
-        let message = this.framePayload(invocationDescriptor);
-
-        this.connection.send(message)
+        //TODO: separate conversion to enable different data formats
+        this.connection.send(JSON.stringify(invocationDescriptor))
             .catch(e => {
                 subject.error(e);
                 this.callbacks.delete(invocationDescriptor.invocationId);
@@ -190,10 +180,8 @@ export class HubConnection {
                 }
             });
 
-            // TODO: separate conversion to enable different data formats
-            let message = this.framePayload(invocationDescriptor);
-
-            this.connection.send(message)
+            //TODO: separate conversion to enable different data formats
+            this.connection.send(JSON.stringify(invocationDescriptor))
                 .catch(e => {
                     reject(e);
                     this.callbacks.delete(invocationDescriptor.invocationId);
@@ -209,11 +197,6 @@ export class HubConnection {
 
     set onClosed(callback: ConnectionClosed) {
         this.connectionClosedCallback = callback;
-    }
-
-    private framePayload(invocationDescriptor: InvocationMessage): string {
-        let data = JSON.stringify(invocationDescriptor);
-        return Formatters.TextMessageFormat.write(data);
     }
 
     private createInvocation(methodName: string, args: any[]): InvocationMessage {

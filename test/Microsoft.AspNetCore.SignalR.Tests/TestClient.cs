@@ -21,19 +21,19 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         private IHubProtocol _protocol;
         private CancellationTokenSource _cts;
 
-        public DefaultConnectionContext Connection { get; }
-        public IChannelConnection<byte[]> Application { get; }
+        public ConnectionContext Connection { get; }
+        public IChannelConnection<Message> Application { get; }
         public Task Connected => Connection.Metadata.Get<TaskCompletionSource<bool>>("ConnectedTask").Task;
 
         public TestClient()
         {
-            var transportToApplication = Channel.CreateUnbounded<byte[]>();
-            var applicationToTransport = Channel.CreateUnbounded<byte[]>();
+            var transportToApplication = Channel.CreateUnbounded<Message>();
+            var applicationToTransport = Channel.CreateUnbounded<Message>();
 
-            Application = ChannelConnection.Create<byte[]>(input: applicationToTransport, output: transportToApplication);
-            var transport = ChannelConnection.Create<byte[]>(input: transportToApplication, output: applicationToTransport);
+            Application = ChannelConnection.Create<Message>(input: applicationToTransport, output: transportToApplication);
+            var transport = ChannelConnection.Create<Message>(input: transportToApplication, output: applicationToTransport);
 
-            Connection = new DefaultConnectionContext(Guid.NewGuid().ToString(), transport, Application);
+            Connection = new DefaultConnectionContext(Guid.NewGuid().ToString(), transport);
             Connection.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, Interlocked.Increment(ref _id).ToString()) }));
             Connection.Metadata["ConnectedTask"] = new TaskCompletionSource<bool>();
 
@@ -110,7 +110,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             var invocationId = GetInvocationId();
             var payload = await _protocol.WriteToArrayAsync(new InvocationMessage(invocationId, nonBlocking: false, target: methodName, arguments: args));
 
-            await Application.Output.WriteAsync(payload);
+            await Application.Output.WriteAsync(new Message(payload, _protocol.MessageType, endOfMessage: true));
 
             return invocationId;
         }
@@ -137,10 +137,9 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
         public HubMessage TryRead()
         {
-            if (Application.Input.TryRead(out var buffer) && 
-                _protocol.TryParseMessages(buffer, this, out var messages))
+            if (Application.Input.TryRead(out var message))
             {
-                return messages[0];
+                return _protocol.ParseMessage(message.Payload, this);
             }
             return null;
         }
@@ -148,7 +147,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         public void Dispose()
         {
             _cts.Cancel();
-            Connection.Transport.Dispose();
+            Connection.Dispose();
         }
 
         private static string GetInvocationId()

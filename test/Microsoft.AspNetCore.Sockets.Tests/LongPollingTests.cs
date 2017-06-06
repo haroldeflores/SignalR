@@ -20,7 +20,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         [Fact]
         public async Task Set204StatusCodeWhenChannelComplete()
         {
-            var channel = Channel.CreateUnbounded<byte[]>();
+            var channel = Channel.CreateUnbounded<Message>();
             var context = new DefaultHttpContext();
             var poll = new LongPollingTransport(channel, new LoggerFactory());
 
@@ -34,35 +34,52 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         [Fact]
         public async Task FrameSentAsSingleResponse()
         {
-            var channel = Channel.CreateUnbounded<byte[]>();
+            var channel = Channel.CreateUnbounded<Message>();
             var context = new DefaultHttpContext();
             var poll = new LongPollingTransport(channel, new LoggerFactory());
             var ms = new MemoryStream();
             context.Response.Body = ms;
 
-            await channel.Out.WriteAsync(Encoding.UTF8.GetBytes("Hello World"));
+            await channel.Out.WriteAsync(new Message(
+                Encoding.UTF8.GetBytes("Hello World"),
+                MessageType.Text,
+                endOfMessage: true));
 
             Assert.True(channel.Out.TryComplete());
 
             await poll.ProcessRequestAsync(context, context.RequestAborted);
 
             Assert.Equal(200, context.Response.StatusCode);
-            Assert.Equal("Hello World", Encoding.UTF8.GetString(ms.ToArray()));
+            Assert.Equal("T11:T:Hello World;", Encoding.UTF8.GetString(ms.ToArray()));
         }
 
-        [Fact]
-        public async Task MultipleFramesSentAsSingleResponse()
+        [Theory]
+        [InlineData(MessageFormat.Text, "T5:T:Hello;1:T: ;5:T:World;")]
+        [InlineData(MessageFormat.Binary, "QgAAAAAAAAAFAEhlbGxvAAAAAAAAAAEAIAAAAAAAAAAFAFdvcmxk")]
+        public async Task MultipleFramesSentAsSingleResponse(MessageFormat format, string expectedPayload)
         {
-            var channel = Channel.CreateUnbounded<byte[]>();
+            var channel = Channel.CreateUnbounded<Message>();
             var context = new DefaultHttpContext();
-
+            if (format == MessageFormat.Binary)
+            {
+                context.Request.Headers["Accept"] = MessageFormatter.BinaryContentType;
+            }
             var poll = new LongPollingTransport(channel, new LoggerFactory());
             var ms = new MemoryStream();
             context.Response.Body = ms;
 
-            await channel.Out.WriteAsync(Encoding.UTF8.GetBytes("Hello"));
-            await channel.Out.WriteAsync(Encoding.UTF8.GetBytes(" "));
-            await channel.Out.WriteAsync(Encoding.UTF8.GetBytes("World"));
+            await channel.Out.WriteAsync(new Message(
+                Encoding.UTF8.GetBytes("Hello"),
+                MessageType.Text,
+                endOfMessage: true));
+            await channel.Out.WriteAsync(new Message(
+                Encoding.UTF8.GetBytes(" "),
+                MessageType.Text,
+                endOfMessage: true));
+            await channel.Out.WriteAsync(new Message(
+                Encoding.UTF8.GetBytes("World"),
+                MessageType.Text,
+                endOfMessage: true));
 
             Assert.True(channel.Out.TryComplete());
 
@@ -71,7 +88,10 @@ namespace Microsoft.AspNetCore.Sockets.Tests
             Assert.Equal(200, context.Response.StatusCode);
 
             var payload = ms.ToArray();
-            Assert.Equal("Hello World", Encoding.UTF8.GetString(payload));
+            var encoded = format == MessageFormat.Binary ?
+                Convert.ToBase64String(payload) :
+                Encoding.UTF8.GetString(payload);
+            Assert.Equal(expectedPayload, encoded);
         }
     }
 }

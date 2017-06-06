@@ -4,22 +4,24 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Sockets.Internal.Formatters;
 
 namespace Microsoft.AspNetCore.Client.Tests
 {
     internal static class ResponseUtils
     {
         public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode) =>
-            CreateResponse(statusCode, string.Empty);
+            CreateResponse(statusCode, MessageFormatter.TextContentType, string.Empty);
 
-        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string payload) =>
-            CreateResponse(statusCode, new StringContent(payload));
+        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string contentType, string payload) =>
+            CreateResponse(statusCode, contentType, new StringContent(payload));
 
-        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, byte[] payload) =>
-            CreateResponse(statusCode, new ByteArrayContent(payload));
+        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string contentType, byte[] payload) =>
+            CreateResponse(statusCode, contentType, new ByteArrayContent(payload));
 
-        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, HttpContent payload)
+        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string contentType, HttpContent payload)
         {
+            payload.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
             return new HttpResponseMessage(statusCode)
             {
                 Content = payload
