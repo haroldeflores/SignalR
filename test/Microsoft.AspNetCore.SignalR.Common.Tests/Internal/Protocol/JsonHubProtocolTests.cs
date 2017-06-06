@@ -5,6 +5,8 @@ using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
+using Microsoft.AspNetCore.Sockets.Internal.Formatters;
+using Microsoft.AspNetCore.Sockets.Tests.Internal;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using Xunit;
@@ -50,6 +52,8 @@ namespace Microsoft.AspNetCore.SignalR.Common.Tests.Internal.Protocol
         [MemberData(nameof(ProtocolTestData))]
         public async Task WriteMessage(HubMessage message, bool camelCase, NullValueHandling nullValueHandling, string expectedOutput)
         {
+            expectedOutput = Frame(expectedOutput);
+
             var jsonSerializer = new JsonSerializer
             {
                 NullValueHandling = nullValueHandling,
@@ -67,6 +71,8 @@ namespace Microsoft.AspNetCore.SignalR.Common.Tests.Internal.Protocol
         [MemberData(nameof(ProtocolTestData))]
         public void ParseMessage(HubMessage expectedMessage, bool camelCase, NullValueHandling nullValueHandling, string input)
         {
+            input = Frame(input);
+
             var jsonSerializer = new JsonSerializer
             {
                 NullValueHandling = nullValueHandling,
@@ -75,9 +81,9 @@ namespace Microsoft.AspNetCore.SignalR.Common.Tests.Internal.Protocol
 
             var binder = new TestBinder(expectedMessage);
             var protocol = new JsonHubProtocol(jsonSerializer);
-            var message = protocol.ParseMessage(Encoding.UTF8.GetBytes(input), binder);
+            protocol.TryParseMessages(Encoding.UTF8.GetBytes(input), binder, out var messages);
 
-            Assert.Equal(expectedMessage, message, TestEqualityComparer.Instance);
+            Assert.Equal(expectedMessage, messages[0], TestEqualityComparer.Instance);
         }
 
         [Theory]
@@ -106,9 +112,11 @@ namespace Microsoft.AspNetCore.SignalR.Common.Tests.Internal.Protocol
         [InlineData("{'type':'foo'}", "Expected 'type' to be of type Integer.")]
         public void InvalidMessages(string input, string expectedMessage)
         {
+            input = Frame(input);
+
             var binder = new TestBinder();
             var protocol = new JsonHubProtocol(new JsonSerializer());
-            var ex = Assert.Throws<FormatException>(() => protocol.ParseMessage(Encoding.UTF8.GetBytes(input), binder));
+            var ex = Assert.Throws<FormatException>(() => protocol.TryParseMessages(Encoding.UTF8.GetBytes(input), binder, out var messages));
             Assert.Equal(expectedMessage, ex.Message);
         }
 
@@ -118,10 +126,25 @@ namespace Microsoft.AspNetCore.SignalR.Common.Tests.Internal.Protocol
         [InlineData("{'type':3,'invocationId':'42','error':'foo','result':true}", "The 'error' and 'result' properties are mutually exclusive.")]
         public void InvalidMessagesWithBinder(string input, string expectedMessage)
         {
+            input = Frame(input);
+
             var binder = new TestBinder(paramTypes: new[] { typeof(int), typeof(string) }, returnType: typeof(bool));
             var protocol = new JsonHubProtocol(new JsonSerializer());
-            var ex = Assert.Throws<FormatException>(() => protocol.ParseMessage(Encoding.UTF8.GetBytes(input), binder));
+            var ex = Assert.Throws<FormatException>(() => protocol.TryParseMessages(Encoding.UTF8.GetBytes(input), binder, out var messages));
             Assert.Equal(expectedMessage, ex.Message);
+        }
+
+        private static string Frame(string input)
+        {
+            var data = Encoding.UTF8.GetBytes(input);
+            return Encoding.UTF8.GetString(FormatMessageToArray(data));
+        }
+
+        private static byte[] FormatMessageToArray(byte[] message)
+        {
+            var output = new ArrayOutput(1024);
+            Assert.True(TextMessageFormatter.TryWriteMessage(message, output));
+            return output.ToArray();
         }
 
         private class CustomObject : IEquatable<CustomObject>
