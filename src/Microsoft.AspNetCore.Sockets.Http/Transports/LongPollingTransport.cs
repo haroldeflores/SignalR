@@ -2,7 +2,10 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Collections.Generic;
+using System.IO.Pipelines;
+using System.IO.Pipelines.Text.Primitives;
+using System.Text;
+using System.Text.Formatting;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Channels;
@@ -14,10 +17,10 @@ namespace Microsoft.AspNetCore.Sockets.Transports
 {
     public class LongPollingTransport : IHttpTransport
     {
-        private readonly ReadableChannel<byte[]> _application;
+        private readonly ReadableChannel<Message> _application;
         private readonly ILogger _logger;
 
-        public LongPollingTransport(ReadableChannel<byte[]> application, ILoggerFactory loggerFactory)
+        public LongPollingTransport(ReadableChannel<Message> application, ILoggerFactory loggerFactory)
         {
             _application = application;
             _logger = loggerFactory.CreateLogger<LongPollingTransport>();
@@ -35,25 +38,36 @@ namespace Microsoft.AspNetCore.Sockets.Transports
                     return;
                 }
 
-                // REVIEW: What should the content type be?
+                var headers = context.Request.GetTypedHeaders();
+                var messageFormat = headers.Accept?.Contains(new Net.Http.Headers.MediaTypeHeaderValue(MessageFormatter.BinaryContentType)) == true ?
+                MessageFormat.Binary :
+                MessageFormat.Text;
+                context.Response.ContentType = MessageFormatter.GetContentType(messageFormat);
 
-                var contentLength = 0;
-                var buffers = new List<byte[]>();
+                var writer = context.Response.Body.AsPipelineWriter();
+                var output = new PipelineTextOutput(writer, TextEncoder.Utf8); // We don't need the Encoder, but it's harmless to set.
+
+                output.Append(MessageFormatter.GetFormatIndicator(messageFormat));
+
                 // We're intentionally not checking cancellation here because we need to drain messages we've got so far,
                 // but it's too late to emit the 204 required by being cancelled.
-                while (_application.TryRead(out var buffer))
+                while (_application.TryRead(out var message))
                 {
-                    contentLength += buffer.Length;
-                    buffers.Add(buffer);
+                    _logger.LogDebug("Writing {0} byte message to response", message.Payload.Length);
 
-                    _logger.LogDebug("Writing {0} byte message to response", buffer.Length);
-                }
+                    if (!MessageFormatter.TryWriteMessage(message, output, messageFormat))
+                    {
+                        // We ran out of space to write, even after trying to enlarge.
+                        // This should only happen in a significant lack-of-memory scenario.
 
-                context.Response.ContentLength = contentLength;
+                        // IOutput doesn't really have a way to write incremental
 
-                foreach (var buffer in buffers)
-                {
-                    await context.Response.Body.WriteAsync(buffer, 0, buffer.Length);
+                        // Throwing InvalidOperationException here, but it's not quite an invalid operation...
+                        throw new InvalidOperationException("Ran out of space to format messages!");
+                    }
+
+                    // REVIEW: Flushing after each message? Good? Bad? We can't access Commit because it's hidden inside PipelineTextOutput
+                    await output.FlushAsync();
                 }
             }
             catch (OperationCanceledException)

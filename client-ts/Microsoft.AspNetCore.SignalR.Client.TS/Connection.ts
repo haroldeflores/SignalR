@@ -11,26 +11,23 @@ enum ConnectionState {
     Disconnected
 }
 
-interface INegotiateResponse {
-    connectionId: string
-    availableTransports: string[]
-}
-
 export class Connection implements IConnection {
     private connectionState: ConnectionState;
     private url: string;
+    private queryString: string;
     private connectionId: string;
     private httpClient: IHttpClient;
     private transport: ITransport;
     private startPromise: Promise<void>;
 
-    constructor(url: string, options: ISignalROptions = {}) {
+    constructor(url: string, queryString: string = "", options: ISignalROptions = {}) {
         this.url = url;
+        this.queryString = queryString || "";
         this.httpClient = options.httpClient || new HttpClient();
         this.connectionState = ConnectionState.Initial;
     }
 
-    async start(transport?: TransportType | ITransport): Promise<void> {
+    async start(transport: TransportType | ITransport = TransportType.WebSockets): Promise<void> {
         if (this.connectionState != ConnectionState.Initial) {
             return Promise.reject(new Error("Cannot start a connection that is not in the 'Initial' state."));
         }
@@ -43,44 +40,43 @@ export class Connection implements IConnection {
 
     private async startInternal(transportType: TransportType | ITransport): Promise<void> {
         try {
-            let negotiatePayload = await this.httpClient.options(this.url);  
-            let negotiateResponse: INegotiateResponse = JSON.parse(negotiatePayload);
-            this.connectionId = negotiateResponse.connectionId;
+            var negotiateUrl = this.url + (this.queryString ? "?" + this.queryString : "");
+            this.connectionId = await this.httpClient.options(negotiateUrl);
 
             // the user tries to stop the the connection when it is being started
             if (this.connectionState == ConnectionState.Disconnected) {
                 return;
             }
 
-            this.url += (this.url.indexOf("?") == -1 ? "?" : "&") + `id=${this.connectionId}`;
+            if (this.queryString) {
+                this.queryString += "&";
+            }
+            this.queryString += `id=${this.connectionId}`;
 
-            this.transport = this.createTransport(transportType, negotiateResponse.availableTransports);
+            this.transport = this.createTransport(transportType);
             this.transport.onDataReceived = this.onDataReceived;
             this.transport.onClosed = e => this.stopConnection(true, e);
-            await this.transport.connect(this.url);
+            await this.transport.connect(this.url, this.queryString);
             // only change the state if we were connecting to not overwrite
             // the state if the connection is already marked as Disconnected
             this.changeState(ConnectionState.Connecting, ConnectionState.Connected);
         }
         catch (e) {
-            console.log("Failed to start the connection. " + e);
+            console.log("Failed to start the connection. " + e)
             this.connectionState = ConnectionState.Disconnected;
             this.transport = null;
             throw e;
         };
     }
 
-    private createTransport(transport: TransportType | ITransport, availableTransports: string[]): ITransport {
-        if (!transport && availableTransports.length > 0) {
-            transport = TransportType[availableTransports[0]];
-        }
-        if (transport === TransportType.WebSockets && availableTransports.indexOf(TransportType[transport]) >= 0) {
+    private createTransport(transport: TransportType | ITransport): ITransport {
+        if (transport === TransportType.WebSockets) {
             return new WebSocketTransport();
         }
-        if (transport === TransportType.ServerSentEvents && availableTransports.indexOf(TransportType[transport]) >= 0) {
+        if (transport === TransportType.ServerSentEvents) {
             return new ServerSentEventsTransport(this.httpClient);
         }
-        if (transport === TransportType.LongPolling && availableTransports.indexOf(TransportType[transport]) >= 0) {
+        if (transport === TransportType.LongPolling) {
             return new LongPollingTransport(this.httpClient);
         }
 
@@ -88,11 +84,11 @@ export class Connection implements IConnection {
             return transport;
         }
 
-        throw new Error("No available transports found.");
+        throw new Error("No valid transports requested.");
     }
 
     private isITransport(transport: any): transport is ITransport {
-        return typeof(transport) === "object" && "connect" in transport;
+        return "connect" in transport;
     }
 
     private changeState(from: ConnectionState, to: ConnectionState): Boolean {

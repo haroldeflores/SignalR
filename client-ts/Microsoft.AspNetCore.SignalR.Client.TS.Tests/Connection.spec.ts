@@ -2,8 +2,7 @@ import { IHttpClient } from "../Microsoft.AspNetCore.SignalR.Client.TS/HttpClien
 import { Connection } from "../Microsoft.AspNetCore.SignalR.Client.TS/Connection"
 import { ISignalROptions } from "../Microsoft.AspNetCore.SignalR.Client.TS/ISignalROptions"
 import { DataReceived, TransportClosed } from "../Microsoft.AspNetCore.SignalR.Client.TS/Common"
-import { ITransport, TransportType } from "../Microsoft.AspNetCore.SignalR.Client.TS/Transports"
-import { eachTransport } from "./Common";
+import { ITransport } from "../Microsoft.AspNetCore.SignalR.Client.TS/Transports"
 
 describe("Connection", () => {
 
@@ -19,7 +18,7 @@ describe("Connection", () => {
             }
         } as ISignalROptions;
 
-        let connection = new Connection("http://tempuri.org", options);
+        let connection = new Connection("http://tempuri.org", undefined, options);
 
         try {
             await connection.start();
@@ -54,7 +53,7 @@ describe("Connection", () => {
             }
         } as ISignalROptions;
 
-        let connection = new Connection("http://tempuri.org", options);
+        let connection = new Connection("http://tempuri.org", undefined, options);
 
         try {
             await connection.start();
@@ -77,7 +76,7 @@ describe("Connection", () => {
             }
         } as ISignalROptions;
 
-        let connection = new Connection("http://tempuri.org", options);
+        let connection = new Connection("http://tempuri.org", undefined, options);
 
         try {
             // start will fail and transition the connection to the Disconnected state
@@ -103,7 +102,7 @@ describe("Connection", () => {
             httpClient: <IHttpClient>{
                 options(url: string): Promise<string> {
                     connection.stop();
-                    return Promise.resolve("{}");
+                    return Promise.resolve("");
                 },
                 get(url: string): Promise<string> {
                     connection.stop();
@@ -112,7 +111,7 @@ describe("Connection", () => {
             }
         } as ISignalROptions;
 
-        var connection = new Connection("http://tempuri.org", options);
+        var connection = new Connection("http://tempuri.org", undefined, options);
 
         try {
             await connection.start();
@@ -134,7 +133,7 @@ describe("Connection", () => {
         let options: ISignalROptions = {
             httpClient: <IHttpClient>{
                 options(url: string): Promise<string> {
-                    return Promise.resolve("{ \"connectionId\": \"42\" }");
+                    return Promise.resolve("42");
                 },
                 get(url: string): Promise<string> {
                     return Promise.resolve("");
@@ -142,10 +141,10 @@ describe("Connection", () => {
             }
         } as ISignalROptions;
 
-        let connectUrl: string;
+        let connectQueryString: string;
         let fakeTransport: ITransport = {
-            connect(url: string): Promise<void> {
-                connectUrl = url;
+            connect(url: string, queryString: string): Promise<void> {
+                connectQueryString = queryString;
                 return Promise.reject("");
             },
             send(data: any): Promise<void> {
@@ -156,7 +155,7 @@ describe("Connection", () => {
             onClosed: undefined
         }
 
-        var connection = new Connection("http://tempuri.org?q=myData", options);
+        var connection = new Connection("http://tempuri.org", "q=myData", options);
 
         try {
             await connection.start(fakeTransport);
@@ -166,57 +165,7 @@ describe("Connection", () => {
         catch (e) {
         }
 
-        expect(connectUrl).toBe("http://tempuri.org?q=myData&id=42");
+        expect(connectQueryString).toBe("q=myData&id=42");
         done();
-    });
-
-    eachTransport((requestedTransport: TransportType) => {
-        it(`Connection cannot be started if requested ${TransportType[requestedTransport]} transport not available on server`, async done => {
-            let options: ISignalROptions = {
-                httpClient: <IHttpClient>{
-                    options(url: string): Promise<string> {
-                        return Promise.resolve("{ \"connectionId\": \"42\", \"availableTransports\": [] }");
-                    },
-                    get(url: string): Promise<string> {
-                        return Promise.resolve("");
-                    }
-                }
-            } as ISignalROptions;
-
-            var connection = new Connection("http://tempuri.org", options);
-            try {
-                await connection.start(requestedTransport);
-                fail();
-                done();
-            }
-            catch (e) {
-                expect(e.message).toBe("No available transports found.");
-                done();
-            }
-        });
-    });
-
-    it(`Connection cannot be started if no transport available on server and no transport requested`, async done => {
-        let options: ISignalROptions = {
-            httpClient: <IHttpClient>{
-                options(url: string): Promise<string> {
-                    return Promise.resolve("{ \"connectionId\": \"42\", \"availableTransports\": [] }");
-                },
-                get(url: string): Promise<string> {
-                    return Promise.resolve("");
-                }
-            }
-        } as ISignalROptions;
-
-        var connection = new Connection("http://tempuri.org", options);
-        try {
-            await connection.start();
-            fail();
-            done();
-        }
-        catch (e) {
-            expect(e.message).toBe("No available transports found.");
-            done();
-        }
     });
 });

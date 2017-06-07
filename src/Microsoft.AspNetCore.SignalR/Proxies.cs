@@ -84,14 +84,14 @@ namespace Microsoft.AspNetCore.SignalR
             _lifetimeManager = lifetimeManager;
         }
 
-        public Task AddAsync(string connectionId, string groupName)
+        public Task AddAsync(string groupName)
         {
-            return _lifetimeManager.AddGroupAsync(connectionId, groupName);
+            return _lifetimeManager.AddGroupAsync(_connection, groupName);
         }
 
-        public Task RemoveAsync(string connectionId, string groupName)
+        public Task RemoveAsync(string groupName)
         {
-            return _lifetimeManager.RemoveGroupAsync(connectionId, groupName);
+            return _lifetimeManager.RemoveGroupAsync(_connection, groupName);
         }
     }
 }

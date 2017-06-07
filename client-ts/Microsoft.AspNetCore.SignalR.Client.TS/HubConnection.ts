@@ -3,10 +3,35 @@ import { IConnection } from "./IConnection"
 import { Connection } from "./Connection"
 import { TransportType } from "./Transports"
 import { Subject, Observable } from "./Observable"
+
+const enum MessageType {
+    Invocation = 1,
+    Result,
+    Completion
+}
+
+interface HubMessage {
+    readonly type: MessageType;
+    readonly invocationId: string;
+}
+
+interface InvocationMessage extends HubMessage {
+    readonly target: string;
+    readonly arguments: Array<any>;
+    readonly nonblocking?: boolean;
+}
+
+interface ResultMessage extends HubMessage {
+    readonly item?: any;
+}
+
+interface CompletionMessage extends HubMessage {
+    readonly error?: string;
+    readonly result?: any;
+}
+
 export { Connection } from "./Connection"
 export { TransportType } from "./Transports"
-import { IHubProtocol, MessageType, HubMessage, CompletionMessage, ResultMessage, InvocationMessage } from "./IHubProtocol";
-import { JsonHubProtocol } from "./JsonHubProtocol";
 
 export class HubConnection {
     private connection: IConnection;
@@ -14,7 +39,6 @@ export class HubConnection {
     private methods: Map<string, (...args: any[]) => void>;
     private id: number;
     private connectionClosedCallback: ConnectionClosed;
-    private protocol: IHubProtocol;
 
     static create(url: string, queryString?: string): HubConnection {
         return new this(new Connection(url, queryString))
@@ -34,35 +58,34 @@ export class HubConnection {
         this.callbacks = new Map<string, (invocationEvent: CompletionMessage | ResultMessage) => void>();
         this.methods = new Map<string, (...args: any[]) => void>();
         this.id = 0;
-        this.protocol = new JsonHubProtocol();
     }
 
     private onDataReceived(data: any) {
-        // Parse the messages
-        let messages = this.protocol.parseMessages(data);
+        // TODO: separate JSON parsing
+        // Can happen if a poll request was cancelled
+        if (!data) {
+            return;
+        }
 
-        for (var i = 0; i < messages.length; ++i) {
-            var message = messages[i];
+        var message = JSON.parse(data);
+        switch (message.type) {
+            case MessageType.Invocation:
+                this.InvokeClientMethod(<InvocationMessage>message);
+                break;
+            case MessageType.Result:
+            case MessageType.Completion:
+                let callback = this.callbacks.get(message.invocationId);
+                if (callback != null) {
+                    callback(message);
 
-            switch (message.type) {
-                case MessageType.Invocation:
-                    this.InvokeClientMethod(<InvocationMessage>message);
-                    break;
-                case MessageType.Result:
-                case MessageType.Completion:
-                    let callback = this.callbacks.get(message.invocationId);
-                    if (callback != null) {
-                        callback(message);
-
-                        if (message.type == MessageType.Completion) {
-                            this.callbacks.delete(message.invocationId);
-                        }
+                    if (message.type == MessageType.Completion) {
+                        this.callbacks.delete(message.invocationId);
                     }
-                    break;
-                default:
-                    console.log("Invalid message type: " + data);
-                    break;
-            }
+                }
+                break;
+            default:
+                console.log("Invalid message type: " + data);
+                break;
         }
     }
 
@@ -115,7 +138,7 @@ export class HubConnection {
                 if (completionMessage.error) {
                     subject.error(new Error(completionMessage.error));
                 }
-                else if (completionMessage.result) {
+                else if(completionMessage.result) {
                     subject.error(new Error("Server provided a result in a completion response to a streamed invocation."));
                 }
                 else {
@@ -128,9 +151,8 @@ export class HubConnection {
             }
         });
 
-        let message = this.protocol.writeMessage(invocationDescriptor);
-
-        this.connection.send(message)
+        //TODO: separate conversion to enable different data formats
+        this.connection.send(JSON.stringify(invocationDescriptor))
             .catch(e => {
                 subject.error(e);
                 this.callbacks.delete(invocationDescriptor.invocationId);
@@ -158,9 +180,8 @@ export class HubConnection {
                 }
             });
 
-            let message = this.protocol.writeMessage(invocationDescriptor);
-
-            this.connection.send(message)
+            //TODO: separate conversion to enable different data formats
+            this.connection.send(JSON.stringify(invocationDescriptor))
                 .catch(e => {
                     reject(e);
                     this.callbacks.delete(invocationDescriptor.invocationId);

@@ -18,7 +18,7 @@ namespace Microsoft.AspNetCore.Builder
 
             callback(new SocketRouteBuilder(routes, dispatcher));
 
-            app.UseWebSockets();
+            app.UseWebSocketConnections();
             app.UseRouter(routes.Build());
             return app;
         }

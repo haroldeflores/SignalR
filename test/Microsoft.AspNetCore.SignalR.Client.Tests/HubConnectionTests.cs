@@ -3,7 +3,6 @@
 
 using System;
 using System.Buffers;
-using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -47,9 +46,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return request.Method == HttpMethod.Options
-                        ? ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
-                        : ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
+                    return ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
                 });
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
@@ -80,9 +77,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return request.Method == HttpMethod.Options
-                        ? ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
-                        : ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
+                    return ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
                 });
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
@@ -143,9 +138,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return request.Method == HttpMethod.Options
-                        ? ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
-                        : ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
+                    return ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
                 });
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
@@ -176,9 +169,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return request.Method == HttpMethod.Options
-                        ? ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
-                        : ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
+                    return ResponseUtils.CreateResponse(System.Net.HttpStatusCode.OK);
                 });
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
@@ -263,7 +254,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
             var hubConnection = new HubConnection(mockConnection.Object, mockProtocol, null);
             await hubConnection.StartAsync(new TestTransportFactory(Mock.Of<ITransport>()), httpClient: null);
 
-            mockConnection.Raise(c => c.Received += null, new object[] { new byte[] { } });
+            mockConnection.Raise(c => c.Received += null, new object[] { new byte[] { }, MessageType.Text });
             Assert.Equal(1, mockProtocol.ParseCalls);
         }
 
@@ -275,6 +266,8 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
 
             public int ParseCalls { get; private set; } = 0;
             public int WriteCalls { get; private set; } = 0;
+
+            public MessageType MessageType => MessageType.Text;
 
             public static MockHubProtocol ReturnOnParse(HubMessage parsed)
             {
@@ -292,10 +285,8 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                 };
             }
 
-            public bool TryParseMessages(ReadOnlySpan<byte> input, IInvocationBinder binder, out IList<HubMessage> messages)
+            public HubMessage ParseMessage(ReadOnlySpan<byte> input, IInvocationBinder binder)
             {
-                messages = new List<HubMessage>();
-
                 ParseCalls += 1;
                 if (_error != null)
                 {
@@ -303,8 +294,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                 }
                 if (_parsed != null)
                 {
-                    messages.Add(_parsed);
-                    return true;
+                    return _parsed;
                 }
 
                 throw new InvalidOperationException("No Parsed Message provided");

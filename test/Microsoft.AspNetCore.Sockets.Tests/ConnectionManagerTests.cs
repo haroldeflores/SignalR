@@ -4,6 +4,7 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.SignalR.Tests.Common;
+using Microsoft.AspNetCore.Sockets.Internal;
 using Microsoft.Extensions.Logging;
 using Xunit;
 
@@ -15,97 +16,104 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public void NewConnectionsHaveConnectionId()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
 
-            Assert.NotNull(connection.ConnectionId);
-            Assert.Equal(DefaultConnectionContext.ConnectionStatus.Inactive, connection.Status);
-            Assert.Null(connection.ApplicationTask);
-            Assert.Null(connection.TransportTask);
-            Assert.Null(connection.Cancellation);
-            Assert.NotEqual(default(DateTime), connection.LastSeenUtc);
-            Assert.NotNull(connection.Transport);
+            Assert.NotNull(state.Connection);
+            Assert.NotNull(state.Connection.ConnectionId);
+            Assert.Equal(ConnectionState.ConnectionStatus.Inactive, state.Status);
+            Assert.Null(state.ApplicationTask);
+            Assert.Null(state.TransportTask);
+            Assert.Null(state.Cancellation);
+            Assert.Null(state.RequestId);
+            Assert.NotNull(state.Connection.Transport);
         }
 
         [Fact]
         public void NewConnectionsCanBeRetrieved()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
 
-            Assert.NotNull(connection.ConnectionId);
+            Assert.NotNull(state.Connection);
+            Assert.NotNull(state.Connection.ConnectionId);
 
-            Assert.True(connectionManager.TryGetConnection(connection.ConnectionId, out var newConnection));
-            Assert.Same(newConnection, connection);
+            ConnectionState newState;
+            Assert.True(connectionManager.TryGetConnection(state.Connection.ConnectionId, out newState));
+            Assert.Same(newState, state);
         }
 
         [Fact]
         public void AddNewConnection()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
 
-            var transport = connection.Transport;
+            var transport = state.Connection.Transport;
 
-            Assert.NotNull(connection.ConnectionId);
+            Assert.NotNull(state.Connection);
+            Assert.NotNull(state.Connection.ConnectionId);
             Assert.NotNull(transport);
 
-            Assert.True(connectionManager.TryGetConnection(connection.ConnectionId, out var newConnection));
-            Assert.Same(newConnection, connection);
-            Assert.Same(transport, newConnection.Transport);
+            ConnectionState newState;
+            Assert.True(connectionManager.TryGetConnection(state.Connection.ConnectionId, out newState));
+            Assert.Same(newState, state);
+            Assert.Same(transport, newState.Connection.Transport);
         }
 
         [Fact]
         public void RemoveConnection()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
 
-            var transport = connection.Transport;
+            var transport = state.Connection.Transport;
 
-            Assert.NotNull(connection.ConnectionId);
+            Assert.NotNull(state.Connection);
+            Assert.NotNull(state.Connection.ConnectionId);
             Assert.NotNull(transport);
 
-            Assert.True(connectionManager.TryGetConnection(connection.ConnectionId, out var newConnection));
-            Assert.Same(newConnection, connection);
-            Assert.Same(transport, newConnection.Transport);
+            ConnectionState newState;
+            Assert.True(connectionManager.TryGetConnection(state.Connection.ConnectionId, out newState));
+            Assert.Same(newState, state);
+            Assert.Same(transport, newState.Connection.Transport);
 
-            connectionManager.RemoveConnection(connection.ConnectionId);
-            Assert.False(connectionManager.TryGetConnection(connection.ConnectionId, out newConnection));
+            connectionManager.RemoveConnection(state.Connection.ConnectionId);
+            Assert.False(connectionManager.TryGetConnection(state.Connection.ConnectionId, out newState));
         }
 
         [Fact]
         public async Task CloseConnectionsEndsAllPendingConnections()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
 
-            connection.ApplicationTask = Task.Run(async () =>
+            state.ApplicationTask = Task.Run(async () =>
             {
-                Assert.False(await connection.Transport.Input.WaitToReadAsync());
+                Assert.False(await state.Connection.Transport.Input.WaitToReadAsync());
             });
 
-            connection.TransportTask = Task.Run(async () =>
+            state.TransportTask = Task.Run(async () =>
             {
-                Assert.False(await connection.Application.Input.WaitToReadAsync());
+                Assert.False(await state.Application.Input.WaitToReadAsync());
             });
 
             connectionManager.CloseConnections();
 
-            await connection.DisposeAsync();
+            await state.DisposeAsync();
         }
 
         [Fact]
         public async Task DisposingConnectionMultipleTimesWaitsOnConnectionClose()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
             var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            connection.ApplicationTask = tcs.Task;
-            connection.TransportTask = tcs.Task;
+            state.ApplicationTask = tcs.Task;
+            state.TransportTask = tcs.Task;
 
-            var firstTask = connection.DisposeAsync();
-            var secondTask = connection.DisposeAsync();
+            var firstTask = state.DisposeAsync();
+            var secondTask = state.DisposeAsync();
             Assert.False(firstTask.IsCompleted);
             Assert.False(secondTask.IsCompleted);
 
@@ -118,14 +126,14 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task DisposingConnectionMultipleGetsExceptionFromTransportOrApp()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
             var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            connection.ApplicationTask = tcs.Task;
-            connection.TransportTask = tcs.Task;
+            state.ApplicationTask = tcs.Task;
+            state.TransportTask = tcs.Task;
 
-            var firstTask = connection.DisposeAsync();
-            var secondTask = connection.DisposeAsync();
+            var firstTask = state.DisposeAsync();
+            var secondTask = state.DisposeAsync();
             Assert.False(firstTask.IsCompleted);
             Assert.False(secondTask.IsCompleted);
 
@@ -142,14 +150,14 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task DisposingConnectionMultipleGetsCancellation()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
             var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            connection.ApplicationTask = tcs.Task;
-            connection.TransportTask = tcs.Task;
+            state.ApplicationTask = tcs.Task;
+            state.TransportTask = tcs.Task;
 
-            var firstTask = connection.DisposeAsync();
-            var secondTask = connection.DisposeAsync();
+            var firstTask = state.DisposeAsync();
+            var secondTask = state.DisposeAsync();
             Assert.False(firstTask.IsCompleted);
             Assert.False(secondTask.IsCompleted);
 
@@ -163,20 +171,21 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         public async Task DisposeInactiveConnection()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();;
+            var state = connectionManager.CreateConnection();;
 
-            Assert.NotNull(connection.ConnectionId);
-            Assert.NotNull(connection.Transport);
+            Assert.NotNull(state.Connection);
+            Assert.NotNull(state.Connection.ConnectionId);
+            Assert.NotNull(state.Connection.Transport);
 
-            await connection.DisposeAsync();
-            Assert.Equal(DefaultConnectionContext.ConnectionStatus.Disposed, connection.Status);
+            await state.DisposeAsync();
+            Assert.Equal(ConnectionState.ConnectionStatus.Disposed, state.Status);
         }
 
         [Fact]
         public void ScanAfterDisposeNoops()
         {
             var connectionManager = CreateConnectionManager();
-            var connection = connectionManager.CreateConnection();
+            var state = connectionManager.CreateConnection();
 
             connectionManager.CloseConnections();
 
