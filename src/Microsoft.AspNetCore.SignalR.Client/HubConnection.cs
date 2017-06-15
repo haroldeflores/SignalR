@@ -5,13 +5,11 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Channels;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
-using Microsoft.AspNetCore.Sockets;
 using Microsoft.AspNetCore.Sockets.Client;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -26,8 +24,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
         private readonly IConnection _connection;
         private readonly IHubProtocol _protocol;
         private readonly HubBinder _binder;
-
-        private HttpClient _httpClient;
 
         private readonly object _pendingCallsLock = new object();
         private readonly CancellationTokenSource _connectionActive = new CancellationTokenSource();
@@ -48,12 +44,8 @@ namespace Microsoft.AspNetCore.SignalR.Client
             remove { _connection.Closed -= value; }
         }
 
-        public HubConnection(Uri url)
-            : this(new Connection(url), new JsonHubProtocol(new JsonSerializer()), null)
-        { }
-
-        public HubConnection(Uri url, ILoggerFactory loggerFactory)
-            : this(new Connection(url), new JsonHubProtocol(new JsonSerializer()), loggerFactory)
+        public HubConnection(IConnection connection)
+            : this(connection, new JsonHubProtocol(new JsonSerializer()), null)
         { }
 
         // These are only really needed for tests now...
@@ -82,31 +74,14 @@ namespace Microsoft.AspNetCore.SignalR.Client
             _connection.Closed += Shutdown;
         }
 
-        public Task StartAsync() => StartAsync(TransportType.All, httpClient: null);
-        public Task StartAsync(HttpClient httpClient) => StartAsync(TransportType.All, httpClient: httpClient);
-        public Task StartAsync(TransportType transportType) => StartAsync(transportType, httpClient: null);
-
-        public async Task StartAsync(TransportType transportType, HttpClient httpClient)
+        public async Task StartAsync()
         {
-            if (httpClient == null)
-            {
-                // We are creating the client so store it to be able to dispose
-                _httpClient = httpClient = new HttpClient();
-            }
-
-            await _connection.StartAsync(new DefaultTransportFactory(transportType, _loggerFactory, httpClient), httpClient);
-        }
-
-        public async Task StartAsync(ITransportFactory transportFactory, HttpClient httpClient)
-        {
-            await _connection.StartAsync(transportFactory, httpClient);
+            await _connection.StartAsync();
         }
 
         public async Task DisposeAsync()
         {
             await _connection.DisposeAsync();
-
-            _httpClient?.Dispose();
         }
 
         // TODO: Client return values/tasks?
@@ -162,7 +137,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
                 _logger.LogInformation("Sending Invocation '{invocationId}'", invocationMessage.InvocationId);
 
-                await _connection.SendAsync(payload, _protocol.MessageType, irq.CancellationToken);
+                await _connection.SendAsync(payload, irq.CancellationToken);
                 _logger.LogInformation("Sending Invocation '{invocationId}' complete", invocationMessage.InvocationId);
             }
             catch (Exception ex)
@@ -173,41 +148,45 @@ namespace Microsoft.AspNetCore.SignalR.Client
             }
         }
 
-        private void OnDataReceived(byte[] data, MessageType messageType)
+        private void OnDataReceived(byte[] data)
         {
-            var message = _protocol.ParseMessage(data, _binder);
-
-            InvocationRequest irq;
-            switch (message)
+            if (_protocol.TryParseMessages(data, _binder, out var messages))
             {
-                case InvocationMessage invocation:
-                    if (_logger.IsEnabled(LogLevel.Trace))
+                foreach (var message in messages)
+                {
+                    InvocationRequest irq;
+                    switch (message)
                     {
-                        var argsList = string.Join(", ", invocation.Arguments.Select(a => a.GetType().FullName));
-                        _logger.LogTrace("Received Invocation '{invocationId}': {methodName}({args})", invocation.InvocationId, invocation.Target, argsList);
+                        case InvocationMessage invocation:
+                            if (_logger.IsEnabled(LogLevel.Trace))
+                            {
+                                var argsList = string.Join(", ", invocation.Arguments.Select(a => a.GetType().FullName));
+                                _logger.LogTrace("Received Invocation '{invocationId}': {methodName}({args})", invocation.InvocationId, invocation.Target, argsList);
+                            }
+                            DispatchInvocation(invocation, _connectionActive.Token);
+                            break;
+                        case CompletionMessage completion:
+                            if (!TryRemoveInvocation(completion.InvocationId, out irq))
+                            {
+                                _logger.LogWarning("Dropped unsolicited Completion message for invocation '{invocationId}'", completion.InvocationId);
+                                return;
+                            }
+                            DispatchInvocationCompletion(completion, irq);
+                            irq.Dispose();
+                            break;
+                        case StreamItemMessage streamItem:
+                            // Complete the invocation with an error, we don't support streaming (yet)
+                            if (!TryGetInvocation(streamItem.InvocationId, out irq))
+                            {
+                                _logger.LogWarning("Dropped unsolicited Stream Item message for invocation '{invocationId}'", streamItem.InvocationId);
+                                return;
+                            }
+                            DispatchInvocationStreamItemAsync(streamItem, irq);
+                            break;
+                        default:
+                            throw new InvalidOperationException($"Unknown message type: {message.GetType().FullName}");
                     }
-                    DispatchInvocation(invocation, _connectionActive.Token);
-                    break;
-                case CompletionMessage completion:
-                    if (!TryRemoveInvocation(completion.InvocationId, out irq))
-                    {
-                        _logger.LogWarning("Dropped unsolicited Completion message for invocation '{invocationId}'", completion.InvocationId);
-                        return;
-                    }
-                    DispatchInvocationCompletion(completion, irq);
-                    irq.Dispose();
-                    break;
-                case StreamItemMessage streamItem:
-                    // Complete the invocation with an error, we don't support streaming (yet)
-                    if (!TryGetInvocation(streamItem.InvocationId, out irq))
-                    {
-                        _logger.LogWarning("Dropped unsolicited Stream Item message for invocation '{invocationId}'", streamItem.InvocationId);
-                        return;
-                    }
-                    DispatchInvocationStreamItemAsync(streamItem, irq);
-                    break;
-                default:
-                    throw new InvalidOperationException($"Unknown message type: {message.GetType().FullName}");
+                }
             }
         }
 

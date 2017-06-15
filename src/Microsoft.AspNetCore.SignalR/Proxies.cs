@@ -75,23 +75,21 @@ namespace Microsoft.AspNetCore.SignalR
 
     public class GroupManager<THub> : IGroupManager
     {
-        private readonly ConnectionContext _connection;
         private readonly HubLifetimeManager<THub> _lifetimeManager;
 
-        public GroupManager(ConnectionContext connection, HubLifetimeManager<THub> lifetimeManager)
+        public GroupManager(HubLifetimeManager<THub> lifetimeManager)
         {
-            _connection = connection;
             _lifetimeManager = lifetimeManager;
         }
 
-        public Task AddAsync(string groupName)
+        public Task AddAsync(string connectionId, string groupName)
         {
-            return _lifetimeManager.AddGroupAsync(_connection, groupName);
+            return _lifetimeManager.AddGroupAsync(connectionId, groupName);
         }
 
-        public Task RemoveAsync(string groupName)
+        public Task RemoveAsync(string connectionId, string groupName)
         {
-            return _lifetimeManager.RemoveGroupAsync(_connection, groupName);
+            return _lifetimeManager.RemoveGroupAsync(connectionId, groupName);
         }
     }
 }

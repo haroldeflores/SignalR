@@ -2,17 +2,13 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
-using System.Text.Formatting;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Client.Tests;
 using Microsoft.AspNetCore.SignalR.Tests.Common;
-using Microsoft.AspNetCore.Sockets.Internal.Formatters;
-using Microsoft.AspNetCore.Sockets.Tests.Internal;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.Protected;
@@ -25,7 +21,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
         [Fact]
         public void CannotCreateConnectionWithNullUrl()
         {
-            var exception = Assert.Throws<ArgumentNullException>(() => new Connection(null));
+            var exception = Assert.Throws<ArgumentNullException>(() => new HttpConnection(null));
             Assert.Equal("url", exception.ParamName);
         }
 
@@ -33,17 +29,16 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
         public void ConnectionReturnsUrlUsedToStartTheConnection()
         {
             var connectionUrl = new Uri("http://fakeuri.org/");
-            Assert.Equal(connectionUrl, new Connection(connectionUrl).Url);
+            Assert.Equal(connectionUrl, new HttpConnection(connectionUrl).Url);
         }
 
         [Theory]
         [InlineData((TransportType)0)]
         [InlineData(TransportType.All + 1)]
-        public async Task CannotStartConnectionWithInvalidTransportType(TransportType requestedTransportType)
+        public void CannotStartConnectionWithInvalidTransportType(TransportType requestedTransportType)
         {
-            var connection = new Connection(new Uri("http://fakeuri.org/"));
-            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-                () => connection.StartAsync(requestedTransportType));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => new HttpConnection(new Uri("http://fakeuri.org/"), requestedTransportType));
         }
 
         [Fact]
@@ -55,24 +50,24 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            try
             {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                try
-                {
-                    await connection.StartAsync(TransportType.LongPolling, httpClient);
-                    var exception =
-                        await Assert.ThrowsAsync<InvalidOperationException>(
-                            async () => await connection.StartAsync());
-                    Assert.Equal("Cannot start a connection that is not in the Initial state.", exception.Message);
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
+                await connection.StartAsync();
+                var exception =
+                    await Assert.ThrowsAsync<InvalidOperationException>(
+                        async () => await connection.StartAsync());
+                Assert.Equal("Cannot start a connection that is not in the Initial state.", exception.Message);
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
@@ -85,21 +80,20 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
 
-                await connection.StartAsync(TransportType.LongPolling, httpClient);
-                await connection.DisposeAsync();
-                var exception =
-                    await Assert.ThrowsAsync<InvalidOperationException>(
-                        async () => await connection.StartAsync());
+            await connection.StartAsync();
+            await connection.DisposeAsync();
+            var exception =
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await connection.StartAsync());
 
-                Assert.Equal("Cannot start a connection that is not in the Initial state.", exception.Message);
-            }
+            Assert.Equal("Cannot start a connection that is not in the Initial state.", exception.Message);
         }
 
         [Fact]
@@ -107,7 +101,7 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
         {
             using (var httpClient = new HttpClient())
             {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
+                var connection = new HttpConnection(new Uri("http://fakeuri.org/"));
                 await connection.DisposeAsync();
                 var exception =
                     await Assert.ThrowsAsync<InvalidOperationException>(
@@ -136,36 +130,36 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                     // allow DisposeAsync to continue once we know we are past the connection state check
                     allowDisposeTcs.SetResult(null);
                     await releaseNegotiateTcs.Task;
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var transport = new Mock<ITransport>();
-                transport.Setup(t => t.StopAsync()).Returns(async () => { await releaseDisposeTcs.Task; });
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
 
-                var startTask = connection.StartAsync(new TestTransportFactory(transport.Object), httpClient);
-                await allowDisposeTcs.Task;
-                var disposeTask = connection.DisposeAsync();
-                // allow StartAsync to continue once DisposeAsync has started
-                releaseNegotiateTcs.SetResult(null);
+            var transport = new Mock<ITransport>();
+            transport.Setup(t => t.StopAsync()).Returns(async () => { await releaseDisposeTcs.Task; });
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), new TestTransportFactory(transport.Object), loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
 
-                // unblock DisposeAsync only after StartAsync completed
-                await startTask.OrTimeout();
-                releaseDisposeTcs.SetResult(null);
-                await disposeTask.OrTimeout();
+            var startTask = connection.StartAsync();
+            await allowDisposeTcs.Task;
+            var disposeTask = connection.DisposeAsync();
+            // allow StartAsync to continue once DisposeAsync has started
+            releaseNegotiateTcs.SetResult(null);
 
-                transport.Verify(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()), Times.Never);
-            }
+            // unblock DisposeAsync only after StartAsync completed
+            await startTask.OrTimeout();
+            releaseDisposeTcs.SetResult(null);
+            await disposeTask.OrTimeout();
+
+            transport.Verify(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()), Times.Never);
         }
 
         [Fact]
         public async Task SendThrowsIfConnectionIsNotStarted()
         {
-            var connection = new Connection(new Uri("http://fakeuri.org/"));
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"));
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                async () => await connection.SendAsync(new byte[0], MessageType.Binary));
+                async () => await connection.SendAsync(new byte[0]));
             Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
         }
 
@@ -178,20 +172,20 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
 
-                await connection.StartAsync(TransportType.LongPolling, httpClient);
-                await connection.DisposeAsync();
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
 
-                var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                    async () => await connection.SendAsync(new byte[0], MessageType.Binary));
-                Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
-            }
+            await connection.StartAsync();
+            await connection.DisposeAsync();
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await connection.SendAsync(new byte[0]));
+            Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
         }
 
         [Fact]
@@ -203,25 +197,25 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
+
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            try
             {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                try
-                {
-                    var connectedEventRaisedTcs = new TaskCompletionSource<object>();
-                    connection.Connected += () => connectedEventRaisedTcs.SetResult(null);
+                var connectedEventRaisedTcs = new TaskCompletionSource<object>();
+                connection.Connected += () => connectedEventRaisedTcs.SetResult(null);
 
-                    await connection.StartAsync(TransportType.LongPolling, httpClient);
+                await connection.StartAsync();
 
-                    await connectedEventRaisedTcs.Task.OrTimeout();
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
+                await connectedEventRaisedTcs.Task.OrTimeout();
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
@@ -234,32 +228,32 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
             var mockTransport = new Mock<ITransport>();
-            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()))
+            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()))
                 .Returns(Task.FromException(new InvalidOperationException("Transport failed to start")));
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
+
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), new TestTransportFactory(mockTransport.Object), loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            var connectedEventRaised = false;
+
+            try
             {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                var connectedEventRaised = false;
+                connection.Connected += () => connectedEventRaised = true;
 
-                try
-                {
-                    connection.Connected += () => connectedEventRaised = true;
-
-                    await Assert.ThrowsAsync<InvalidOperationException>(
-                        async () => await connection.StartAsync(new TestTransportFactory(mockTransport.Object), httpClient));
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
-
-                Assert.False(connectedEventRaised);
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await connection.StartAsync());
             }
+            finally
+            {
+                await connection.DisposeAsync();
+            }
+
+            Assert.False(connectedEventRaised);
         }
 
         [Fact]
@@ -271,22 +265,22 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return ResponseUtils.CreateResponse(HttpStatusCode.OK);
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
 
-                var closedEventTcs = new TaskCompletionSource<Exception>();
-                connection.Closed += e => closedEventTcs.SetResult(e);
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
 
-                await connection.StartAsync(TransportType.LongPolling, httpClient);
-                await connection.DisposeAsync();
+            var closedEventTcs = new TaskCompletionSource<Exception>();
+            connection.Closed += e => closedEventTcs.SetResult(e);
 
-                // in case of clean disconnect error should be null
-                Assert.Null(await closedEventTcs.Task.OrTimeout());
-            }
+            await connection.StartAsync();
+            await connection.DisposeAsync();
+
+            // in case of clean disconnect error should be null
+            Assert.Null(await closedEventTcs.Task.OrTimeout());
         }
 
         [Fact]
@@ -298,28 +292,26 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    if (request.Method == HttpMethod.Get)
-                    {
-                        return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent(string.Empty) };
-                    }
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+
+                    return request.Method == HttpMethod.Get
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.InternalServerError)
+                        : request.Method == HttpMethod.Options
+                            ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                            : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                var closedEventTcs = new TaskCompletionSource<Exception>();
-                connection.Closed += e => closedEventTcs.TrySetResult(e);
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            var closedEventTcs = new TaskCompletionSource<Exception>();
+            connection.Closed += e => closedEventTcs.TrySetResult(e);
 
-                try
-                {
-                    await connection.StartAsync(TransportType.LongPolling, httpClient);
-                    Assert.IsType<HttpRequestException>(await closedEventTcs.Task.OrTimeout());
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
+            try
+            {
+                await connection.StartAsync();
+                Assert.IsType<HttpRequestException>(await closedEventTcs.Task.OrTimeout());
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
@@ -332,13 +324,15 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
             var mockTransport = new Mock<ITransport>();
-            IChannelConnection<SendMessage, Message> channel = null;
-            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()))
-                .Returns<Uri, IChannelConnection<SendMessage, Message>>((url, c) =>
+            IChannelConnection<SendMessage, byte[]> channel = null;
+            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()))
+                .Returns<Uri, IChannelConnection<SendMessage, byte[]>>((url, c) =>
                 {
                     channel = c;
                     return Task.CompletedTask;
@@ -348,21 +342,19 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 {
                     // The connection is now in the Disconnected state so the Received event for
                     // this message should not be raised
-                    channel.Output.TryWrite(new Message());
+                    channel.Output.TryWrite(Array.Empty<byte>());
                     channel.Output.TryComplete();
                     return Task.CompletedTask;
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                var receivedInvoked = false;
-                connection.Received += (m, t) => receivedInvoked = true;
 
-                await connection.StartAsync(new TestTransportFactory(mockTransport.Object), httpClient);
-                await connection.DisposeAsync();
-                Assert.False(receivedInvoked);
-            }
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), new TestTransportFactory(mockTransport.Object), loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            var receivedInvoked = false;
+            connection.Received += (m) => receivedInvoked = true;
+
+            await connection.StartAsync();
+            await connection.DisposeAsync();
+            Assert.False(receivedInvoked);
         }
 
         [Fact]
@@ -374,13 +366,15 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
             var mockTransport = new Mock<ITransport>();
-            IChannelConnection<SendMessage, Message> channel = null;
-            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, Message>>()))
-                .Returns<Uri, IChannelConnection<SendMessage, Message>>((url, c) =>
+            IChannelConnection<SendMessage, byte[]> channel = null;
+            mockTransport.Setup(t => t.StartAsync(It.IsAny<Uri>(), It.IsAny<IChannelConnection<SendMessage, byte[]>>()))
+                .Returns<Uri, IChannelConnection<SendMessage, byte[]>>((url, c) =>
                 {
                     channel = c;
                     return Task.CompletedTask;
@@ -392,39 +386,37 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                     return Task.CompletedTask;
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var closedTcs = new TaskCompletionSource<object>();
-                var allowDisposeTcs = new TaskCompletionSource<object>();
-                int receivedInvocationCount = 0;
 
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                connection.Received +=
-                    async (m, t) =>
+            var closedTcs = new TaskCompletionSource<object>();
+            var allowDisposeTcs = new TaskCompletionSource<object>();
+            int receivedInvocationCount = 0;
+
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), new TestTransportFactory(mockTransport.Object), loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            connection.Received +=
+                async (m) =>
+                {
+                    if (Interlocked.Increment(ref receivedInvocationCount) == 2)
                     {
-                        if (Interlocked.Increment(ref receivedInvocationCount) == 2)
-                        {
-                            allowDisposeTcs.TrySetResult(null);
-                        }
-                        await closedTcs.Task;
-                    };
-                connection.Closed += e => closedTcs.SetResult(null);
+                        allowDisposeTcs.TrySetResult(null);
+                    }
+                    await closedTcs.Task;
+                };
+            connection.Closed += e => closedTcs.SetResult(null);
 
-                await connection.StartAsync(new TestTransportFactory(mockTransport.Object), httpClient);
-                channel.Output.TryWrite(new Message());
-                channel.Output.TryWrite(new Message());
-                await allowDisposeTcs.Task.OrTimeout();
-                await connection.DisposeAsync();
-                Assert.Equal(2, receivedInvocationCount);
-                // if the events were running on the main loop they would deadlock
-                await closedTcs.Task.OrTimeout();
-            }
+            await connection.StartAsync();
+            channel.Output.TryWrite(Array.Empty<byte>());
+            channel.Output.TryWrite(Array.Empty<byte>());
+            await allowDisposeTcs.Task.OrTimeout();
+            await connection.DisposeAsync();
+            Assert.Equal(2, receivedInvocationCount);
+            // if the events were running on the main loop they would deadlock
+            await closedTcs.Task.OrTimeout();
         }
 
         [Fact]
         public async Task ClosedEventNotRaisedWhenTheClientIsStoppedButWasNeverStarted()
         {
-            var connection = new Connection(new Uri("http://fakeuri.org/"));
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"));
 
             bool closedEventRaised = false;
             connection.Closed += e => closedEventRaised = true;
@@ -442,17 +434,20 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    return ResponseUtils.CreateResponse(HttpStatusCode.OK);
+
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
                 var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
+                var connection = new HttpConnection(new Uri("http://fakeuri.org/"), new TestTransportFactory(longPollingTransport), loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
 
                 try
                 {
-                    await connection.StartAsync(new TestTransportFactory(longPollingTransport), httpClient);
+                    await connection.StartAsync();
 
                     Assert.False(longPollingTransport.Running.IsCompleted);
                 }
@@ -469,8 +464,6 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
         public async Task CanSendData()
         {
             var data = new byte[] { 1, 1, 2, 3, 5, 8 };
-            var message = new Message(data, MessageType.Binary);
-            var expectedPayload = FormatMessageToArray(message, MessageFormat.Binary);
 
             var sendTcs = new TaskCompletionSource<byte[]>();
             var mockHttpHandler = new Mock<HttpMessageHandler>();
@@ -483,33 +476,33 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                     {
                         sendTcs.SetResult(await request.Content.ReadAsByteArrayAsync());
                     }
-                    return ResponseUtils.CreateResponse(HttpStatusCode.OK);
+
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            try
             {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                try
-                {
-                    await connection.StartAsync(TransportType.LongPolling, httpClient);
+                await connection.StartAsync();
 
-                    await connection.SendAsync(data, MessageType.Binary);
+                await connection.SendAsync(data);
 
-                    Assert.Equal(expectedPayload, await sendTcs.Task.OrTimeout());
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
+                Assert.Equal(data, await sendTcs.Task.OrTimeout());
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
         [Fact]
         public async Task SendAsyncThrowsIfConnectionIsNotStarted()
         {
-            var connection = new Connection(new Uri("http://fakeuri.org/"));
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"));
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                async () => await connection.SendAsync(new byte[0], MessageType.Binary));
+                async () => await connection.SendAsync(new byte[0]));
 
             Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
         }
@@ -529,21 +522,21 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                     {
                         content = "T2:T:42;";
                     }
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(content) };
+
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK, content);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
 
-                await connection.StartAsync(TransportType.LongPolling, httpClient);
-                await connection.DisposeAsync();
+            await connection.StartAsync();
+            await connection.DisposeAsync();
 
-                var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                    async () => await connection.SendAsync(new byte[0], MessageType.Binary));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await connection.SendAsync(new byte[0]));
 
-                Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
-            }
+            Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
         }
 
         [Fact]
@@ -555,24 +548,22 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    if (request.Method == HttpMethod.Post)
-                    {
-                        return ResponseUtils.CreateResponse(HttpStatusCode.InternalServerError);
-                    }
-                    return ResponseUtils.CreateResponse(HttpStatusCode.OK);
+
+                    return request.Method == HttpMethod.Post
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.InternalServerError)
+                        : request.Method == HttpMethod.Options
+                            ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                            : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
-            {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
 
-                await connection.StartAsync(TransportType.LongPolling, httpClient);
+            await connection.StartAsync();
 
-                var exception = await Assert.ThrowsAsync<HttpRequestException>(
-                    async () => await connection.SendAsync(new byte[0], MessageType.Binary));
+            var exception = await Assert.ThrowsAsync<HttpRequestException>(
+                async () => await connection.SendAsync(new byte[0]));
 
-                await connection.DisposeAsync();
-            }
+            await connection.DisposeAsync();
         }
 
         [Fact]
@@ -589,38 +580,38 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
 
                     if (request.Method == HttpMethod.Get)
                     {
-                        content = "T2:T:42;";
+                        content = "42";
                     }
-                    return ResponseUtils.CreateResponse(HttpStatusCode.OK, MessageFormatter.TextContentType, content);
+
+                    return request.Method == HttpMethod.Options
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                        : ResponseUtils.CreateResponse(HttpStatusCode.OK, content);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            try
             {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                try
-                {
-                    var receiveTcs = new TaskCompletionSource<string>();
-                    connection.Received += (data, format) => receiveTcs.TrySetResult(Encoding.UTF8.GetString(data));
-                    connection.Closed += e =>
+                var receiveTcs = new TaskCompletionSource<string>();
+                connection.Received += (data) => receiveTcs.TrySetResult(Encoding.UTF8.GetString(data));
+                connection.Closed += e =>
+                    {
+                        if (e != null)
                         {
-                            if (e != null)
-                            {
-                                receiveTcs.TrySetException(e);
-                            }
-                            else
-                            {
-                                receiveTcs.TrySetCanceled();
-                            }
-                        };
+                            receiveTcs.TrySetException(e);
+                        }
+                        else
+                        {
+                            receiveTcs.TrySetCanceled();
+                        }
+                    };
 
-                    await connection.StartAsync(TransportType.LongPolling, httpClient);
+                await connection.StartAsync();
 
-                    Assert.Equal("42", await receiveTcs.Task.OrTimeout());
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
+                Assert.Equal("42", await receiveTcs.Task.OrTimeout());
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
@@ -633,44 +624,117 @@ namespace Microsoft.AspNetCore.Sockets.Client.Tests
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
                 {
                     await Task.Yield();
-                    if (request.Method == HttpMethod.Get)
-                    {
-                        return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent(string.Empty) };
-                    }
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(string.Empty) };
+
+                    return request.Method == HttpMethod.Get
+                        ? ResponseUtils.CreateResponse(HttpStatusCode.InternalServerError)
+                        : request.Method == HttpMethod.Options
+                            ? ResponseUtils.CreateResponse(HttpStatusCode.OK, ResponseUtils.CreateNegotiationResponse())
+                            : ResponseUtils.CreateResponse(HttpStatusCode.OK);
                 });
 
-            using (var httpClient = new HttpClient(mockHttpHandler.Object))
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            try
             {
-                var connection = new Connection(new Uri("http://fakeuri.org/"));
-                try
-                {
-                    var closeTcs = new TaskCompletionSource<Exception>();
-                    connection.Closed += e => closeTcs.TrySetResult(e);
+                var closeTcs = new TaskCompletionSource<Exception>();
+                connection.Closed += e => closeTcs.TrySetResult(e);
 
-                    await connection.StartAsync(TransportType.LongPolling, httpClient);
+                await connection.StartAsync();
 
-                    // Exception in send should shutdown the connection
-                    await closeTcs.Task.OrTimeout();
+                // Exception in send should shutdown the connection
+                await closeTcs.Task.OrTimeout();
 
-                    var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                        async () => await connection.SendAsync(new byte[0], MessageType.Binary));
+                var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await connection.SendAsync(new byte[0]));
 
-                    Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
+                Assert.Equal("Cannot send messages when the connection is not in the Connected state.", exception.Message);
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
-        private byte[] FormatMessageToArray(Message message, MessageFormat binary, int bufferSize = 1024)
+        [Theory]
+        [InlineData("")]
+        [InlineData("Not Json")]
+        public async Task StartThrowsFormatExceptionIfNegotiationResponseIsInvalid(string negotiatePayload)
         {
-            var output = new ArrayOutput(bufferSize);
-            output.Append('B', TextEncoder.Utf8);
-            Assert.True(MessageFormatter.TryWriteMessage(message, output, binary));
-            return output.ToArray();
+            var mockHttpHandler = new Mock<HttpMessageHandler>();
+            mockHttpHandler.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
+                {
+                    await Task.Yield();
+                    return ResponseUtils.CreateResponse(HttpStatusCode.OK, negotiatePayload);
+                });
+
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            var exception = await Assert.ThrowsAsync<FormatException>(
+                () => connection.StartAsync());
+
+            Assert.Equal("Invalid negotiation response received.", exception.Message);
+        }
+
+        [Fact]
+        public async Task StartThrowsFormatExceptionIfNegotiationResponseHasNoConnectionId()
+        {
+            var mockHttpHandler = new Mock<HttpMessageHandler>();
+            mockHttpHandler.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
+                {
+                    await Task.Yield();
+                    return ResponseUtils.CreateResponse(HttpStatusCode.OK,
+                        ResponseUtils.CreateNegotiationResponse(connectionId: null));
+                });
+
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            var exception = await Assert.ThrowsAsync<FormatException>(
+                () => connection.StartAsync());
+
+            Assert.Equal("Invalid connection id returned in negotiation response.", exception.Message);
+        }
+
+        [Fact]
+        public async Task StartThrowsFormatExceptionIfNegotiationResponseHasNoTransports()
+        {
+            var mockHttpHandler = new Mock<HttpMessageHandler>();
+            mockHttpHandler.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
+                {
+                    await Task.Yield();
+                    return ResponseUtils.CreateResponse(HttpStatusCode.OK,
+                        ResponseUtils.CreateNegotiationResponse(transportTypes: null));
+                });
+
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            var exception = await Assert.ThrowsAsync<FormatException>(
+                () => connection.StartAsync());
+
+            Assert.Equal("No transports returned in negotiation response.", exception.Message);
+        }
+
+        [Theory]
+        [InlineData((TransportType)0)]
+        [InlineData(TransportType.ServerSentEvents)]
+        public async Task ConnectionCannotBeStartedIfNoCommonTransportsBetweenClientAndServer(TransportType serverTransports)
+        {
+            var mockHttpHandler = new Mock<HttpMessageHandler>();
+            mockHttpHandler.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .Returns<HttpRequestMessage, CancellationToken>(async (request, cancellationToken) =>
+                {
+                    await Task.Yield();
+                    return ResponseUtils.CreateResponse(HttpStatusCode.OK,
+                        ResponseUtils.CreateNegotiationResponse(transportTypes: serverTransports));
+                });
+
+            var connection = new HttpConnection(new Uri("http://fakeuri.org/"), TransportType.LongPolling, loggerFactory: null, httpMessageHandler: mockHttpHandler.Object);
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => connection.StartAsync());
+
+            Assert.Equal("No requested transports available on the server.", exception.Message);
         }
     }
 }

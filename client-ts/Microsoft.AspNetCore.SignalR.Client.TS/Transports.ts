@@ -1,6 +1,5 @@
 import { DataReceived, TransportClosed } from "./Common"
 import { IHttpClient } from "./HttpClient"
-import * as Formatters from "./Formatters";
 
 export enum TransportType {
     WebSockets,
@@ -9,7 +8,7 @@ export enum TransportType {
 }
 
 export interface ITransport {
-    connect(url: string, queryString: string): Promise<void>;
+    connect(url: string): Promise<void>;
     send(data: any): Promise<void>;
     stop(): void;
     onDataReceived: DataReceived;
@@ -22,12 +21,11 @@ export class WebSocketTransport implements ITransport {
     connect(url: string, queryString: string = ""): Promise<void> {
         return new Promise<void>((resolve, reject) => {
             url = url.replace(/^http/, "ws");
-            let connectUrl = url + (queryString ? "?" + queryString : "");
 
-            let webSocket = new WebSocket(connectUrl);
+            let webSocket = new WebSocket(url);
 
             webSocket.onopen = (event: Event) => {
-                console.log(`WebSocket connected to ${connectUrl}`);
+                console.log(`WebSocket connected to ${url}`);
                 this.webSocket = webSocket;
                 resolve();
             };
@@ -81,42 +79,33 @@ export class ServerSentEventsTransport implements ITransport {
     private eventSource: EventSource;
     private url: string;
     private queryString: string;
-    private fullUrl: string;
     private httpClient: IHttpClient;
 
     constructor(httpClient: IHttpClient) {
         this.httpClient = httpClient;
     }
 
-    connect(url: string, queryString: string): Promise<void> {
+    connect(url: string): Promise<void> {
         if (typeof (EventSource) === "undefined") {
             Promise.reject("EventSource not supported by the browser.")
         }
-
-        this.queryString = queryString;
         this.url = url;
-        this.fullUrl = url + (queryString ? "?" + queryString : "");
 
         return new Promise<void>((resolve, reject) => {
-            let eventSource = new EventSource(this.fullUrl);
+            let eventSource = new EventSource(this.url);
 
             try {
                 eventSource.onmessage = (e: MessageEvent) => {
                     if (this.onDataReceived) {
-                        // Parse the message
-                        let message;
                         try {
-                            message = Formatters.ServerSentEventsFormat.parse(e.data);
-                            console.log(`(SSE transport) data received: ${message.content}`);
+                            console.log(`(SSE transport) data received: ${e.data}`);
+                            this.onDataReceived(e.data);
                         } catch (error) {
                             if (this.onClosed) {
                                 this.onClosed(error);
                             }
                             return;
                         }
-
-                        // TODO: pass the whole message object along
-                        this.onDataReceived(message.content);
                     }
                 };
 
@@ -130,7 +119,7 @@ export class ServerSentEventsTransport implements ITransport {
                 }
 
                 eventSource.onopen = () => {
-                    console.log(`SSE connected to ${this.fullUrl}`);
+                    console.log(`SSE connected to ${this.url}`);
                     this.eventSource = eventSource;
                     resolve();
                 }
@@ -142,7 +131,7 @@ export class ServerSentEventsTransport implements ITransport {
     }
 
     async send(data: any): Promise<void> {
-        return send(this.httpClient, this.fullUrl, data);
+        return send(this.httpClient, this.url, data);
     }
 
     stop(): void {
@@ -158,8 +147,6 @@ export class ServerSentEventsTransport implements ITransport {
 
 export class LongPollingTransport implements ITransport {
     private url: string;
-    private queryString: string;
-    private fullUrl: string;
     private httpClient: IHttpClient;
     private pollXhr: XMLHttpRequest;
     private shouldPoll: boolean;
@@ -168,12 +155,10 @@ export class LongPollingTransport implements ITransport {
         this.httpClient = httpClient;
     }
 
-    connect(url: string, queryString: string): Promise<void> {
+    connect(url: string): Promise<void> {
         this.url = url;
-        this.queryString = queryString;
         this.shouldPoll = true;
-        this.fullUrl = url + (queryString ? "?" + queryString : "");
-        this.poll(this.fullUrl);
+        this.poll(this.url);
         return Promise.resolve();
     }
 
@@ -187,22 +172,20 @@ export class LongPollingTransport implements ITransport {
         pollXhr.onload = () => {
             if (pollXhr.status == 200) {
                 if (this.onDataReceived) {
-                    // Parse the messages
-                    let messages;
                     try {
-                        messages = Formatters.TextMessageFormat.parse(pollXhr.response);
+                        if (pollXhr.response) {
+                            console.log(`(LongPolling transport) data received: ${pollXhr.response}`);
+                            this.onDataReceived(pollXhr.response);
+                        }
+                        else {
+                            console.log(`(LongPolling transport) timed out`);
+                        }
                     } catch (error) {
                         if (this.onClosed) {
                             this.onClosed(error);
                         }
                         return;
                     }
-
-                    messages.forEach((message) => {
-                        console.log(`(LongPolling transport) data received: ${message.content}`);
-                        // TODO: pass the whole message object along
-                        this.onDataReceived(message.content)
-                    });
                 }
                 this.poll(url);
             }
@@ -232,12 +215,12 @@ export class LongPollingTransport implements ITransport {
         this.pollXhr = pollXhr;
         this.pollXhr.open("GET", url, true);
         // TODO: consider making timeout configurable
-        this.pollXhr.timeout = 110000;
+        this.pollXhr.timeout = 120000;
         this.pollXhr.send();
     }
 
     async send(data: any): Promise<void> {
-        return send(this.httpClient, this.fullUrl, data);
+        return send(this.httpClient, this.url, data);
     }
 
     stop(): void {
@@ -253,9 +236,7 @@ export class LongPollingTransport implements ITransport {
 }
 
 const headers = new Map<string, string>();
-headers.set("Content-Type", "application/vnd.microsoft.aspnetcore.endpoint-messages.v1+text");
 
 async function send(httpClient: IHttpClient, url: string, data: any): Promise<void> {
-    let message = `T${data.length.toString()}:T:${data};`;
-    await httpClient.post(url, message, headers);
+    await httpClient.post(url, data, headers);
 }

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Channels;
@@ -14,7 +15,7 @@ namespace Microsoft.AspNetCore.Sockets
 {
     public class ConnectionManager
     {
-        private readonly ConcurrentDictionary<string, ConnectionState> _connections = new ConcurrentDictionary<string, ConnectionState>();
+        private readonly ConcurrentDictionary<string, DefaultConnectionContext> _connections = new ConcurrentDictionary<string, DefaultConnectionContext>();
         private Timer _timer;
         private readonly ILogger<ConnectionManager> _logger;
         private object _executionLock = new object();
@@ -41,27 +42,25 @@ namespace Microsoft.AspNetCore.Sockets
             }
         }
 
-        public bool TryGetConnection(string id, out ConnectionState state)
+        public bool TryGetConnection(string id, out DefaultConnectionContext connection)
         {
-            return _connections.TryGetValue(id, out state);
+            return _connections.TryGetValue(id, out connection);
         }
 
-        public ConnectionState CreateConnection()
+        public DefaultConnectionContext CreateConnection()
         {
             var id = MakeNewConnectionId();
 
-            var transportToApplication = Channel.CreateUnbounded<Message>();
-            var applicationToTransport = Channel.CreateUnbounded<Message>();
+            var transportToApplication = Channel.CreateUnbounded<byte[]>();
+            var applicationToTransport = Channel.CreateUnbounded<byte[]>();
 
-            var transportSide = new ChannelConnection<Message>(applicationToTransport, transportToApplication);
-            var applicationSide = new ChannelConnection<Message>(transportToApplication, applicationToTransport);
+            var transportSide = new ChannelConnection<byte[]>(applicationToTransport, transportToApplication);
+            var applicationSide = new ChannelConnection<byte[]>(transportToApplication, applicationToTransport);
 
-            var state = new ConnectionState(
-                new DefaultConnectionContext(id, applicationSide),
-                transportSide);
-
-            _connections.TryAdd(id, state);
-            return state;
+            var connection = new DefaultConnectionContext(id, applicationSide, transportSide);
+            
+            _connections.TryAdd(id, connection);
+            return connection;
         }
 
         public void RemoveConnection(string id)
@@ -97,7 +96,7 @@ namespace Microsoft.AspNetCore.Sockets
 
             try
             {
-                if (_disposed)
+                if (_disposed || Debugger.IsAttached)
                 {
                     return;
                 }
@@ -108,7 +107,7 @@ namespace Microsoft.AspNetCore.Sockets
                 // Scan the registered connections looking for ones that have timed out
                 foreach (var c in _connections)
                 {
-                    var status = ConnectionState.ConnectionStatus.Inactive;
+                    var status = DefaultConnectionContext.ConnectionStatus.Inactive;
                     var lastSeenUtc = DateTimeOffset.UtcNow;
 
                     try
@@ -126,7 +125,7 @@ namespace Microsoft.AspNetCore.Sockets
                     }
 
                     // Once the decision has been made to to dispose we don't check the status again
-                    if (status == ConnectionState.ConnectionStatus.Inactive && (DateTimeOffset.UtcNow - lastSeenUtc).TotalSeconds > 5)
+                    if (status == DefaultConnectionContext.ConnectionStatus.Inactive && (DateTimeOffset.UtcNow - lastSeenUtc).TotalSeconds > 5)
                     {
                         var ignore = DisposeAndRemoveAsync(c.Value);
                     }
@@ -167,21 +166,21 @@ namespace Microsoft.AspNetCore.Sockets
             }
         }
 
-        public async Task DisposeAndRemoveAsync(ConnectionState state)
+        public async Task DisposeAndRemoveAsync(DefaultConnectionContext connection)
         {
             try
             {
-                await state.DisposeAsync();
+                await connection.DisposeAsync();
             }
             catch (Exception ex)
             {
-                _logger.LogError(0, ex, "Failed disposing connection {connectionId}", state.Connection.ConnectionId);
+                _logger.LogError(0, ex, "Failed disposing connection {connectionId}", connection.ConnectionId);
             }
             finally
             {
                 // Remove it from the list after disposal so that's it's easy to see
                 // connections that might be in a hung state via the connections list
-                RemoveConnection(state.Connection.ConnectionId);
+                RemoveConnection(connection.ConnectionId);
             }
         }
     }

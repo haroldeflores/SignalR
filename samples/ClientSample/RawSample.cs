@@ -8,7 +8,6 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Sockets;
 using Microsoft.AspNetCore.Sockets.Client;
 using Microsoft.Extensions.CommandLineUtils;
 using Microsoft.Extensions.Logging;
@@ -37,11 +36,11 @@ namespace ClientSample
             var logger = loggerFactory.CreateLogger<Program>();
 
             Console.WriteLine($"Connecting to {baseUrl}...");
-            var connection = new Connection(new Uri(baseUrl), loggerFactory);
+            var connection = new HttpConnection(new Uri(baseUrl), loggerFactory);
             try
             {
                 var cts = new CancellationTokenSource();
-                connection.Received += (data, format) => Console.WriteLine($"{Encoding.UTF8.GetString(data)}");
+                connection.Received += data => Console.WriteLine($"{Encoding.UTF8.GetString(data)}");
                 connection.Closed += e => cts.Cancel();
 
                 await connection.StartAsync();
@@ -63,7 +62,7 @@ namespace ClientSample
                         break;
                     }
 
-                    await connection.SendAsync(Encoding.UTF8.GetBytes(line), MessageType.Text, cts.Token);
+                    await connection.SendAsync(Encoding.UTF8.GetBytes(line), cts.Token);
                 }
             }
             catch (AggregateException aex) when (aex.InnerExceptions.All(e => e is OperationCanceledException))

@@ -2,8 +2,6 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Buffers;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 using System.Text;
@@ -11,11 +9,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Sockets.Internal;
-using Microsoft.AspNetCore.Sockets.Internal.Formatters;
 using Microsoft.AspNetCore.Sockets.Transports;
-using Microsoft.AspNetCore.WebSockets.Internal;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Newtonsoft.Json;
 
 namespace Microsoft.AspNetCore.Sockets
 {
@@ -34,7 +31,7 @@ namespace Microsoft.AspNetCore.Sockets
 
         public async Task ExecuteAsync(HttpContext context, HttpSocketOptions options, SocketDelegate socketDelegate)
         {
-            if (!await AuthorizeHelper.AuthorizeAsync(context, options.AuthorizationPolicyNames))
+            if (!await AuthorizeHelper.AuthorizeAsync(context, options.AuthorizationData))
             {
                 return;
             }
@@ -60,7 +57,7 @@ namespace Microsoft.AspNetCore.Sockets
             }
         }
 
-        private async Task ExecuteEndpointAsync(HttpContext context, SocketDelegate socketDelegate, HttpSocketOptions options) 
+        private async Task ExecuteEndpointAsync(HttpContext context, SocketDelegate socketDelegate, HttpSocketOptions options)
         {
             var supportedTransports = options.Transports;
 
@@ -71,57 +68,57 @@ namespace Microsoft.AspNetCore.Sockets
             if (headers.Accept?.Contains(new Net.Http.Headers.MediaTypeHeaderValue("text/event-stream")) == true)
             {
                 // Connection must already exist
-                var state = await GetConnectionAsync(context);
-                if (state == null)
+                var connection = await GetConnectionAsync(context);
+                if (connection == null)
                 {
                     // No such connection, GetConnection already set the response status code
                     return;
                 }
 
-                if (!await EnsureConnectionStateAsync(state, context, TransportType.ServerSentEvents, supportedTransports))
+                if (!await EnsureConnectionStateAsync(connection, context, TransportType.ServerSentEvents, supportedTransports))
                 {
                     // Bad connection state. It's already set the response status code.
                     return;
                 }
 
                 // We only need to provide the Input channel since writing to the application is handled through /send.
-                var sse = new ServerSentEventsTransport(state.Application.Input, _loggerFactory);
+                var sse = new ServerSentEventsTransport(connection.Application.Input, _loggerFactory);
 
-                await DoPersistentConnection(socketDelegate, sse, context, state);
+                await DoPersistentConnection(socketDelegate, sse, context, connection);
             }
-            else if (context.Features.Get<IHttpWebSocketConnectionFeature>()?.IsWebSocketRequest == true)
+            else if (context.WebSockets.IsWebSocketRequest)
             {
                 // Connection can be established lazily
-                var state = await GetOrCreateConnectionAsync(context);
-                if (state == null)
+                var connection = await GetOrCreateConnectionAsync(context);
+                if (connection == null)
                 {
                     // No such connection, GetOrCreateConnection already set the response status code
                     return;
                 }
 
-                if (!await EnsureConnectionStateAsync(state, context, TransportType.WebSockets, supportedTransports))
+                if (!await EnsureConnectionStateAsync(connection, context, TransportType.WebSockets, supportedTransports))
                 {
                     // Bad connection state. It's already set the response status code.
                     return;
                 }
 
-                var ws = new WebSocketsTransport(options.WebSockets, state.Application, _loggerFactory);
+                var ws = new WebSocketsTransport(options.WebSockets, connection.Application, _loggerFactory);
 
-                await DoPersistentConnection(socketDelegate, ws, context, state);
+                await DoPersistentConnection(socketDelegate, ws, context, connection);
             }
             else
             {
                 // GET /{path} maps to long polling
 
                 // Connection must already exist
-                var state = await GetConnectionAsync(context);
-                if (state == null)
+                var connection = await GetConnectionAsync(context);
+                if (connection == null)
                 {
                     // No such connection, GetConnection already set the response status code
                     return;
                 }
 
-                if (!await EnsureConnectionStateAsync(state, context, TransportType.LongPolling, supportedTransports))
+                if (!await EnsureConnectionStateAsync(connection, context, TransportType.LongPolling, supportedTransports))
                 {
                     // Bad connection state. It's already set the response status code.
                     return;
@@ -129,100 +126,100 @@ namespace Microsoft.AspNetCore.Sockets
 
                 try
                 {
-                    await state.Lock.WaitAsync();
+                    await connection.Lock.WaitAsync();
 
-                    if (state.Status == ConnectionState.ConnectionStatus.Disposed)
+                    if (connection.Status == DefaultConnectionContext.ConnectionStatus.Disposed)
                     {
-                        _logger.LogDebug("Connection {connectionId} was disposed,", state.Connection.ConnectionId);
+                        _logger.LogDebug("Connection {connectionId} was disposed,", connection.ConnectionId);
 
                         // The connection was disposed
                         context.Response.StatusCode = StatusCodes.Status404NotFound;
                         return;
                     }
 
-                    if (state.Status == ConnectionState.ConnectionStatus.Active)
+                    if (connection.Status == DefaultConnectionContext.ConnectionStatus.Active)
                     {
-                        _logger.LogDebug("Connection {connectionId} is already active via {requestId}. Cancelling previous request.", state.Connection.ConnectionId, state.RequestId);
+                        var existing = connection.GetHttpContext();
 
-                        using (state.Cancellation)
+                        _logger.LogDebug("Connection {connectionId} is already active via {requestId}. Cancelling previous request.", connection.ConnectionId, existing.TraceIdentifier);
+
+                        using (connection.Cancellation)
                         {
                             // Cancel the previous request
-                            state.Cancellation.Cancel();
+                            connection.Cancellation.Cancel();
 
-                            try
-                            {
-                                // Wait for the previous request to drain
-                                await state.TransportTask;
-                            }
-                            catch (OperationCanceledException)
-                            {
-                                // Should be a cancelled task
-                            }
+                            // Wait for the previous request to drain
+                            await connection.TransportTask;
 
-                            _logger.LogDebug("Previous poll cancelled for {connectionId} on {requestId}.", state.Connection.ConnectionId, state.RequestId);
+                            _logger.LogDebug("Previous poll cancelled for {connectionId} on {requestId}.", connection.ConnectionId, existing.TraceIdentifier);
                         }
                     }
 
-                    // Mark the request identifier
-                    state.RequestId = context.TraceIdentifier;
-
                     // Mark the connection as active
-                    state.Status = ConnectionState.ConnectionStatus.Active;
+                    connection.Status = DefaultConnectionContext.ConnectionStatus.Active;
 
                     // Raise OnConnected for new connections only since polls happen all the time
-                    if (state.ApplicationTask == null)
+                    if (connection.ApplicationTask == null)
                     {
-                        _logger.LogDebug("Establishing new connection: {connectionId} on {requestId}", state.Connection.ConnectionId, state.RequestId);
+                        _logger.LogDebug("Establishing new connection: {connectionId} on {requestId}", connection.ConnectionId, connection.GetHttpContext().TraceIdentifier);
 
-                        state.Connection.Metadata[ConnectionMetadataNames.Transport] = TransportType.LongPolling;
+                        connection.Metadata[ConnectionMetadataNames.Transport] = TransportType.LongPolling;
 
-                        state.ApplicationTask = ExecuteApplication(socketDelegate, state.Connection);
+                        connection.ApplicationTask = ExecuteApplication(socketDelegate, connection);
                     }
                     else
                     {
-                        _logger.LogDebug("Resuming existing connection: {connectionId} on {requestId}", state.Connection.ConnectionId, state.RequestId);
+                        _logger.LogDebug("Resuming existing connection: {connectionId} on {requestId}", connection.ConnectionId, connection.GetHttpContext().TraceIdentifier);
                     }
 
-                    var longPolling = new LongPollingTransport(state.Application.Input, _loggerFactory);
-
-                    state.Cancellation = new CancellationTokenSource();
-
                     // REVIEW: Performance of this isn't great as this does a bunch of per request allocations
-                    var tokenSource = CancellationTokenSource.CreateLinkedTokenSource(state.Cancellation.Token, context.RequestAborted);
+                    connection.Cancellation = new CancellationTokenSource();
+
+                    var timeoutSource = new CancellationTokenSource();
+                    var tokenSource = CancellationTokenSource.CreateLinkedTokenSource(connection.Cancellation.Token, context.RequestAborted, timeoutSource.Token);
+
+                    // Dispose these tokens when the request is over
+                    context.Response.RegisterForDispose(timeoutSource);
+                    context.Response.RegisterForDispose(tokenSource);
+
+                    var longPolling = new LongPollingTransport(timeoutSource.Token, connection.Application.Input, _loggerFactory);
 
                     // Start the transport
-                    state.TransportTask = longPolling.ProcessRequestAsync(context, tokenSource.Token);
+                    connection.TransportTask = longPolling.ProcessRequestAsync(context, tokenSource.Token);
+
+                    // Start the timeout after we return from creating the transport task
+                    timeoutSource.CancelAfter(options.LongPolling.PollTimeout);
                 }
                 finally
                 {
-                    state.Lock.Release();
+                    connection.Lock.Release();
                 }
 
-                var resultTask = await Task.WhenAny(state.ApplicationTask, state.TransportTask);
+                var resultTask = await Task.WhenAny(connection.ApplicationTask, connection.TransportTask);
 
                 var pollAgain = true;
 
                 // If the application ended before the transport task then we need to potentially need to end the
                 // connection
-                if (resultTask == state.ApplicationTask)
+                if (resultTask == connection.ApplicationTask)
                 {
                     // Complete the transport (notifying it of the application error if there is one)
-                    state.Connection.Transport.Output.TryComplete(state.ApplicationTask.Exception);
+                    connection.Transport.Output.TryComplete(connection.ApplicationTask.Exception);
 
                     // Wait for the transport to run
-                    await state.TransportTask;
+                    await connection.TransportTask;
 
-                    // If the status code is a 204 it means we didn't write anything
+                    // If the status code is a 204 it means the connection is done
                     if (context.Response.StatusCode == StatusCodes.Status204NoContent)
                     {
                         // We should be able to safely dispose because there's no more data being written
-                        await _manager.DisposeAndRemoveAsync(state);
+                        await _manager.DisposeAndRemoveAsync(connection);
 
                         // Don't poll again if we've removed the connection completely
                         pollAgain = false;
                     }
                 }
-                else if (resultTask.IsCanceled)
+                else if (context.Response.StatusCode == StatusCodes.Status204NoContent)
                 {
                     // Don't poll if the transport task was cancelled
                     pollAgain = false;
@@ -233,53 +230,43 @@ namespace Microsoft.AspNetCore.Sockets
                     // Otherwise, we update the state to inactive again and wait for the next poll
                     try
                     {
-                        await state.Lock.WaitAsync();
+                        await connection.Lock.WaitAsync();
 
-                        if (state.Status == ConnectionState.ConnectionStatus.Active)
+                        if (connection.Status == DefaultConnectionContext.ConnectionStatus.Active)
                         {
                             // Mark the connection as inactive
-                            state.LastSeenUtc = DateTime.UtcNow;
+                            connection.LastSeenUtc = DateTime.UtcNow;
 
-                            state.Status = ConnectionState.ConnectionStatus.Inactive;
+                            connection.Status = DefaultConnectionContext.ConnectionStatus.Inactive;
 
-                            state.RequestId = null;
+                            connection.Metadata[ConnectionMetadataNames.HttpContext] = null;
 
                             // Dispose the cancellation token
-                            state.Cancellation.Dispose();
+                            connection.Cancellation.Dispose();
 
-                            state.Cancellation = null;
+                            connection.Cancellation = null;
                         }
                     }
                     finally
                     {
-                        state.Lock.Release();
+                        connection.Lock.Release();
                     }
                 }
             }
         }
 
-        private ConnectionState CreateConnection(HttpContext context)
-        {
-            var state = _manager.CreateConnection();
-            var format = (string)context.Request.Query[ConnectionMetadataNames.Format];
-            state.Connection.User = context.User;
-            state.Connection.Metadata[ConnectionMetadataNames.HttpContext] = context;
-            state.Connection.Metadata[ConnectionMetadataNames.Format] = string.IsNullOrEmpty(format) ? "json" : format;
-            return state;
-        }
-
         private async Task DoPersistentConnection(SocketDelegate socketDelegate,
                                                   IHttpTransport transport,
                                                   HttpContext context,
-                                                  ConnectionState state)
+                                                  DefaultConnectionContext connection)
         {
             try
             {
-                await state.Lock.WaitAsync();
+                await connection.Lock.WaitAsync();
 
-                if (state.Status == ConnectionState.ConnectionStatus.Disposed)
+                if (connection.Status == DefaultConnectionContext.ConnectionStatus.Disposed)
                 {
-                    _logger.LogDebug("Connection {connectionId} was disposed,", state.Connection.ConnectionId);
+                    _logger.LogDebug("Connection {connectionId} was disposed,", connection.ConnectionId);
 
                     // Connection was disposed
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -287,9 +274,9 @@ namespace Microsoft.AspNetCore.Sockets
                 }
 
                 // There's already an active request
-                if (state.Status == ConnectionState.ConnectionStatus.Active)
+                if (connection.Status == DefaultConnectionContext.ConnectionStatus.Active)
                 {
-                    _logger.LogDebug("Connection {connectionId} is already active via {requestId}.", state.Connection.ConnectionId, state.RequestId);
+                    _logger.LogDebug("Connection {connectionId} is already active via {requestId}.", connection.ConnectionId, connection.GetHttpContext().TraceIdentifier);
 
                     // Reject the request with a 409 conflict
                     context.Response.StatusCode = StatusCodes.Status409Conflict;
@@ -297,26 +284,23 @@ namespace Microsoft.AspNetCore.Sockets
                 }
 
                 // Mark the connection as active
-                state.Status = ConnectionState.ConnectionStatus.Active;
-
-                // Store the request identifier
-                state.RequestId = context.TraceIdentifier;
+                connection.Status = DefaultConnectionContext.ConnectionStatus.Active;
 
                 // Call into the end point passing the connection
-                state.ApplicationTask = ExecuteApplication(socketDelegate, state.Connection);
+                connection.ApplicationTask = ExecuteApplication(socketDelegate, connection);
 
                 // Start the transport
-                state.TransportTask = transport.ProcessRequestAsync(context, context.RequestAborted);
+                connection.TransportTask = transport.ProcessRequestAsync(context, context.RequestAborted);
             }
             finally
             {
-                state.Lock.Release();
+                connection.Lock.Release();
             }
 
             // Wait for any of them to end
-            await Task.WhenAny(state.ApplicationTask, state.TransportTask);
+            await Task.WhenAny(connection.ApplicationTask, connection.TransportTask);
 
-            await _manager.DisposeAndRemoveAsync(state);
+            await _manager.DisposeAndRemoveAsync(connection);
         }
 
         private async Task ExecuteApplication(SocketDelegate socketDelegate, ConnectionContext connection)
@@ -334,30 +318,59 @@ namespace Microsoft.AspNetCore.Sockets
             // Set the allowed headers for this resource
             context.Response.Headers.AppendCommaSeparatedValues("Allow", "GET", "POST", "OPTIONS");
 
-            context.Response.ContentType = "text/plain";
+            context.Response.ContentType = "application/json";
 
             // Establish the connection
-            var state = CreateConnection(context);
+            var connection = _manager.CreateConnection();
 
             // Get the bytes for the connection id
-            var connectionIdBuffer = Encoding.UTF8.GetBytes(state.Connection.ConnectionId);
+            var negotiateResponseBuffer = Encoding.UTF8.GetBytes(GetNegotiatePayload(connection.ConnectionId, options));
 
             // Write it out to the response with the right content length
-            context.Response.ContentLength = connectionIdBuffer.Length;
-            return context.Response.Body.WriteAsync(connectionIdBuffer, 0, connectionIdBuffer.Length);
+            context.Response.ContentLength = negotiateResponseBuffer.Length;
+            return context.Response.Body.WriteAsync(negotiateResponseBuffer, 0, negotiateResponseBuffer.Length);
+        }
+
+        private static string GetNegotiatePayload(string connectionId, HttpSocketOptions options)
+        {
+            var sb = new StringBuilder();
+            using (var jsonWriter = new JsonTextWriter(new StringWriter(sb)))
+            {
+                jsonWriter.WriteStartObject();
+                jsonWriter.WritePropertyName("connectionId");
+                jsonWriter.WriteValue(connectionId);
+                jsonWriter.WritePropertyName("availableTransports");
+                jsonWriter.WriteStartArray();
+                if ((options.Transports & TransportType.WebSockets) != 0)
+                {
+                    jsonWriter.WriteValue(nameof(TransportType.WebSockets));
+                }
+                if ((options.Transports & TransportType.ServerSentEvents) != 0)
+                {
+                    jsonWriter.WriteValue(nameof(TransportType.ServerSentEvents));
+                }
+                if ((options.Transports & TransportType.LongPolling) != 0)
+                {
+                    jsonWriter.WriteValue(nameof(TransportType.LongPolling));
+                }
+                jsonWriter.WriteEndArray();
+                jsonWriter.WriteEndObject();
+            }
+
+            return sb.ToString();
         }
 
         private async Task ProcessSend(HttpContext context)
         {
-            var state = await GetConnectionAsync(context);
-            if (state == null)
+            var connection = await GetConnectionAsync(context);
+            if (connection == null)
             {
                 // No such connection, GetConnection already set the response status code
                 return;
             }
 
-            // Read the entire payload to a byte array for now because Pipelines and ReadOnlyBytes
-            // don't play well with each other yet.
+            // TODO: Use a pool here
+
             byte[] buffer;
             using (var stream = new MemoryStream())
             {
@@ -366,40 +379,16 @@ namespace Microsoft.AspNetCore.Sockets
                 buffer = stream.ToArray();
             }
 
-            MessageFormat messageFormat;
-            if (string.Equals(context.Request.ContentType, MessageFormatter.TextContentType, StringComparison.OrdinalIgnoreCase))
+            while (!connection.Application.Output.TryWrite(buffer))
             {
-                messageFormat = MessageFormat.Text;
-            }
-            else if (string.Equals(context.Request.ContentType, MessageFormatter.BinaryContentType, StringComparison.OrdinalIgnoreCase))
-            {
-                messageFormat = MessageFormat.Binary;
-            }
-            else
-            {
-                context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                await context.Response.WriteAsync($"'{context.Request.ContentType}' is not a valid Content-Type for send requests.");
-                return;
-            }
-
-            var reader = new BytesReader(buffer);
-            var messages = ParseSendBatch(ref reader, messageFormat);
-
-            // REVIEW: Do we want to return a specific status code here if the connection has ended?
-            _logger.LogDebug("Received batch of {count} message(s)", messages.Count);
-            foreach (var message in messages)
-            {
-                while (!state.Application.Output.TryWrite(message))
+                if (!await connection.Application.Output.WaitToWriteAsync())
                 {
-                    if (!await state.Application.Output.WaitToWriteAsync())
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
         }
 
-        private async Task<bool> EnsureConnectionStateAsync(ConnectionState connectionState, HttpContext context, TransportType transportType, TransportType supportedTransports)
+        private async Task<bool> EnsureConnectionStateAsync(DefaultConnectionContext connection, HttpContext context, TransportType transportType, TransportType supportedTransports)
         {
             if ((supportedTransports & transportType) == 0)
             {
@@ -408,13 +397,11 @@ namespace Microsoft.AspNetCore.Sockets
                 return false;
             }
 
-            connectionState.Connection.User = context.User;
-
-            var transport = connectionState.Connection.Metadata.Get<TransportType?>(ConnectionMetadataNames.Transport);
+            var transport = connection.Metadata.Get<TransportType?>(ConnectionMetadataNames.Transport);
 
             if (transport == null)
             {
-                connectionState.Connection.Metadata[ConnectionMetadataNames.Transport] = transportType;
+                connection.Metadata[ConnectionMetadataNames.Transport] = transportType;
             }
             else if (transport != transportType)
             {
@@ -422,13 +409,17 @@ namespace Microsoft.AspNetCore.Sockets
                 await context.Response.WriteAsync("Cannot change transports mid-connection");
                 return false;
             }
+
+            // Setup the connection state from the http context
+            connection.User = context.User;
+            connection.Metadata[ConnectionMetadataNames.HttpContext] = context;
+
             return true;
         }
 
-        private async Task<ConnectionState> GetConnectionAsync(HttpContext context)
+        private async Task<DefaultConnectionContext> GetConnectionAsync(HttpContext context)
         {
             var connectionId = context.Request.Query["id"];
-            ConnectionState connectionState;
 
             if (StringValues.IsNullOrEmpty(connectionId))
             {
@@ -438,7 +429,7 @@ namespace Microsoft.AspNetCore.Sockets
                 return null;
             }
 
-            if (!_manager.TryGetConnection(connectionId, out connectionState))
+            if (!_manager.TryGetConnection(connectionId, out var connection))
             {
                 // No connection with that ID: Not Found
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -446,20 +437,20 @@ namespace Microsoft.AspNetCore.Sockets
                 return null;
             }
 
-            return connectionState;
+            return connection;
         }
 
-        private async Task<ConnectionState> GetOrCreateConnectionAsync(HttpContext context)
+        private async Task<DefaultConnectionContext> GetOrCreateConnectionAsync(HttpContext context)
         {
             var connectionId = context.Request.Query["id"];
-            ConnectionState connectionState;
+            DefaultConnectionContext connection;
 
             // There's no connection id so this is a brand new connection
             if (StringValues.IsNullOrEmpty(connectionId))
             {
-                connectionState = CreateConnection(context);
+                connection = _manager.CreateConnection();
             }
-            else if (!_manager.TryGetConnection(connectionId, out connectionState))
+            else if (!_manager.TryGetConnection(connectionId, out connection))
             {
                 // No connection with that ID: Not Found
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -467,32 +458,7 @@ namespace Microsoft.AspNetCore.Sockets
                 return null;
             }
 
-            return connectionState;
-        }
-
-        private List<Message> ParseSendBatch(ref BytesReader payload, MessageFormat messageFormat)
-        {
-            var messages = new List<Message>();
-
-            if (payload.Unread.Length == 0)
-            {
-                return messages;
-            }
-
-            if (payload.Unread[0] != MessageFormatter.GetFormatIndicator(messageFormat))
-            {
-                throw new FormatException($"Format indicator '{(char)payload.Unread[0]}' does not match format determined by Content-Type '{MessageFormatter.GetContentType(messageFormat)}'");
-            }
-
-            payload.Advance(1);
-
-            // REVIEW: This needs a little work. We could probably new up exactly the right parser, if we tinkered with the inheritance hierarchy a bit.
-            var parser = new MessageParser();
-            while (parser.TryParseMessage(ref payload, messageFormat, out var message))
-            {
-                messages.Add(message);
-            }
-            return messages;
+            return connection;
         }
     }
 }
