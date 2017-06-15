@@ -3,13 +3,15 @@
 
 using System;
 using System.Buffers;
-using System.Collections.Generic;
+using Microsoft.AspNetCore.Sockets;
 
 namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
 {
     public interface IHubProtocol
     {
-        bool TryParseMessages(ReadOnlySpan<byte> input, IInvocationBinder binder, out IList<HubMessage> messages);
+        MessageType MessageType { get; }
+
+        HubMessage ParseMessage(ReadOnlySpan<byte> input, IInvocationBinder binder);
 
         bool TryWriteMessage(HubMessage message, IOutput output);
     }

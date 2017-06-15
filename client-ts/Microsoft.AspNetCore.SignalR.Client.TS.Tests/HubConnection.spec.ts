@@ -3,7 +3,6 @@ import { HubConnection } from "../Microsoft.AspNetCore.SignalR.Client.TS/HubConn
 import { DataReceived, ConnectionClosed } from "../Microsoft.AspNetCore.SignalR.Client.TS/Common"
 import { TransportType, ITransport } from "../Microsoft.AspNetCore.SignalR.Client.TS/Transports"
 import { Observer } from "../Microsoft.AspNetCore.SignalR.Client.TS/Observable"
-import { TextMessageFormat } from "../Microsoft.AspNetCore.SignalR.Client.TS/Formatters"
 
 import { asyncit as it, captureException } from './JasmineUtils';
 
@@ -216,13 +215,12 @@ class TestConnection implements IConnection {
     };
 
     send(data: any): Promise<void> {
-        var invocation = TextMessageFormat.parse(data)[0];
-        this.lastInvocationId = JSON.parse(invocation).invocationId;
+        this.lastInvocationId = JSON.parse(data).invocationId;
         if (this.sentData) {
-            this.sentData.push(invocation);
+            this.sentData.push(data);
         }
         else {
-            this.sentData = [invocation];
+            this.sentData = [data];
         }
         return Promise.resolve();
     };
@@ -234,8 +232,7 @@ class TestConnection implements IConnection {
     };
 
     receive(data: any): void {
-        var payload = JSON.stringify(data);
-        this.onDataReceived(TextMessageFormat.write(payload));
+        this.onDataReceived(JSON.stringify(data));
     }
 
     onDataReceived: DataReceived;

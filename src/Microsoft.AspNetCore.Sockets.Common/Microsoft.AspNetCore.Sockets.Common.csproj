@@ -1,0 +1,28 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="..\..\build\common.props" />
+
+  <PropertyGroup>
+    <Description>Common primitives for Sockets clients and servers</Description>
+    <TargetFramework>netstandard1.3</TargetFramework>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageTags>aspnetcore;signalr</PackageTags>
+    <RootNamespace>Microsoft.AspNetCore.Sockets</RootNamespace>
+    <EnableApiCheck>false</EnableApiCheck>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Common/IOutputExtensions.cs" Link="IOutputExtensions.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Binary.Base64" Version="$(CoreFxLabsVersion)" />
+    <PackageReference Include="System.IO.Pipelines" Version="$(CoreFxLabsVersion)" />
+    <PackageReference Include="System.IO.Pipelines.Extensions" Version="$(CoreFxLabsVersion)" />
+    <PackageReference Include="System.Text.Formatting" Version="$(CoreFxLabsVersion)" />
+    <PackageReference Include="System.Text.Primitives" Version="$(CoreFxLabsVersion)" />
+    <PackageReference Include="System.Threading.Tasks.Channels" Version="$(CoreFxLabsVersion)" />
+  </ItemGroup>
+
+</Project>

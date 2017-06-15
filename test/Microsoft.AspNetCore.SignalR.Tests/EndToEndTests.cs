@@ -17,6 +17,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Xunit;
 using Xunit.Abstractions;
+using ClientConnection = Microsoft.AspNetCore.Sockets.Client.Connection;
 
 namespace Microsoft.AspNetCore.SignalR.Tests
 {
@@ -87,12 +88,12 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 const string message = "Major Key";
 
                 var url = _serverFixture.BaseUrl + "/echo";
-                var connection = new HttpConnection(new Uri(url), transportType, loggerFactory);
+                var connection = new ClientConnection(new Uri(url), loggerFactory);
                 try
                 {
                     var receiveTcs = new TaskCompletionSource<string>();
                     var closeTcs = new TaskCompletionSource<object>();
-                    connection.Received += data =>
+                    connection.Received += (data, format) =>
                     {
                         logger.LogInformation("Received {length} byte message", data.Length);
                         receiveTcs.TrySetResult(Encoding.UTF8.GetString(data));
@@ -113,13 +114,15 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                     };
 
                     logger.LogInformation("Starting connection to {url}", url);
-                    await connection.StartAsync().OrTimeout();
+                    await connection.StartAsync(transportType).OrTimeout();
                     logger.LogInformation("Started connection to {url}", url);
 
                     var bytes = Encoding.UTF8.GetBytes(message);
                     logger.LogInformation("Sending {length} byte message", bytes.Length);
-                    await connection.SendAsync(bytes).OrTimeout();
+                    await connection.SendAsync(bytes, MessageType.Text).OrTimeout();
                     logger.LogInformation("Sent message", bytes.Length);
+
+                    var receiveData = new ReceiveData();
 
                     logger.LogInformation("Receiving message");
                     Assert.Equal(message, await receiveTcs.Task.OrTimeout());
@@ -155,24 +158,26 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 var logger = loggerFactory.CreateLogger<EndToEndTests>();
 
                 var url = _serverFixture.BaseUrl + "/echo";
-                var connection = new HttpConnection(new Uri(url), loggerFactory);
+                var connection = new ClientConnection(new Uri(url), loggerFactory);
                 try
                 {
                     var receiveTcs = new TaskCompletionSource<byte[]>();
-                    connection.Received += data =>
+                    connection.Received += (data, messageType) =>
                     {
                         logger.LogInformation("Received {length} byte message", data.Length);
                         receiveTcs.TrySetResult(data);
                     };
 
                     logger.LogInformation("Starting connection to {url}", url);
-                    await connection.StartAsync().OrTimeout();
+                    await connection.StartAsync(TransportType.WebSockets).OrTimeout();
                     logger.LogInformation("Started connection to {url}", url);
 
                     var bytes = Encoding.UTF8.GetBytes(message);
                     logger.LogInformation("Sending {length} byte message", bytes.Length);
-                    await connection.SendAsync(bytes).OrTimeout();
+                    await connection.SendAsync(bytes, MessageType.Text).OrTimeout();
                     logger.LogInformation("Sent message", bytes.Length);
+
+                    var receiveData = new ReceiveData();
 
                     logger.LogInformation("Receiving message");
                     var receivedData = await receiveTcs.Task.OrTimeout();
@@ -197,7 +202,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             Assert.Equal("Websocket closed with error: InternalServerError.", exception.Message);
         }
 
-        [Fact]
+        [Fact(Skip="https://github.com/aspnet/SignalR/issues/526")]
         public async Task ServerClosesConnectionWithErrorIfHubCannotBeCreated_LongPolling()
         {
             var exception = await Assert.ThrowsAsync<HttpRequestException>(
@@ -212,8 +217,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 var logger = loggerFactory.CreateLogger<EndToEndTests>();
 
                 var url = _serverFixture.BaseUrl + "/uncreatable";
-
-                var connection = new HubConnection(new HttpConnection(new Uri(url), transportType, loggerFactory), loggerFactory);
+                var connection = new HubConnection(new Uri(url), loggerFactory);
                 try
                 {
                     var closeTcs = new TaskCompletionSource<object>();
@@ -232,7 +236,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                     };
 
                     logger.LogInformation("Starting connection to {url}", url);
-                    await connection.StartAsync().OrTimeout();
+                    await connection.StartAsync(transportType).OrTimeout();
 
                     await closeTcs.Task.OrTimeout();
                 }

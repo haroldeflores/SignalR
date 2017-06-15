@@ -47,11 +47,11 @@ describe('hubConnection', () => {
                                 },
                                 error: (err) => {
                                     fail(err);
-                                    hubConnection.stop();
+                                    done();
                                 },
                                 complete: () => {
                                     expect(received).toEqual(["a", "b", "c"]);
-                                    hubConnection.stop();
+                                    done();
                                 }
                             });
                     })

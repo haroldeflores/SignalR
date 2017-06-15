@@ -3,61 +3,29 @@
 
 using System.Net;
 using System.Net.Http;
-using System.Text;
-
-using SocketsTransportType = Microsoft.AspNetCore.Sockets.TransportType;
+using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Sockets.Internal.Formatters;
 
 namespace Microsoft.AspNetCore.Client.Tests
 {
     internal static class ResponseUtils
     {
         public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode) =>
-            CreateResponse(statusCode, string.Empty);
+            CreateResponse(statusCode, MessageFormatter.TextContentType, string.Empty);
 
-        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string payload) =>
-            CreateResponse(statusCode, new StringContent(payload));
+        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string contentType, string payload) =>
+            CreateResponse(statusCode, contentType, new StringContent(payload));
 
-        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, byte[] payload) =>
-            CreateResponse(statusCode, new ByteArrayContent(payload));
+        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string contentType, byte[] payload) =>
+            CreateResponse(statusCode, contentType, new ByteArrayContent(payload));
 
-        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, HttpContent payload)
+        public static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, string contentType, HttpContent payload)
         {
+            payload.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
             return new HttpResponseMessage(statusCode)
             {
                 Content = payload
             };
-        }
-
-        public static string CreateNegotiationResponse(string connectionId = "00000000-0000-0000-0000-000000000000",
-            SocketsTransportType? transportTypes = SocketsTransportType.All)
-        {
-            var sb = new StringBuilder("{ ");
-            if (connectionId != null)
-            {
-                sb.Append($"\"connectionId\": \"{connectionId}\",");
-            }
-            if (transportTypes != null)
-            {
-                sb.Append($"\"availableTransports\": [ ");
-                if ((transportTypes & SocketsTransportType.WebSockets) == SocketsTransportType.WebSockets)
-                {
-                    sb.Append($"\"{nameof(SocketsTransportType.WebSockets)}\",");
-                }
-                if ((transportTypes & SocketsTransportType.ServerSentEvents) == SocketsTransportType.ServerSentEvents)
-                {
-                    sb.Append($"\"{nameof(SocketsTransportType.ServerSentEvents)}\",");
-                }
-                if ((transportTypes & SocketsTransportType.LongPolling) == SocketsTransportType.LongPolling)
-                {
-                    sb.Append($"\"{nameof(SocketsTransportType.LongPolling)}\",");
-                }
-                sb.Length--;
-                sb.Append("],");
-            }
-            sb.Length--;
-            sb.Append("}");
-
-            return sb.ToString();
         }
     }
 }

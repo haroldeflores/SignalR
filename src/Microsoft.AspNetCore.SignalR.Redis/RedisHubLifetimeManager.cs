@@ -5,15 +5,12 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Pipelines;
-using System.IO.Pipelines.Text.Primitives;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.AspNetCore.Sockets;
-using Microsoft.AspNetCore.Sockets.Internal.Formatters;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Newtonsoft.Json;
@@ -200,21 +197,17 @@ namespace Microsoft.AspNetCore.SignalR.Redis
                 // in RemoveGroupAsync
                 foreach (var group in groupNames.ToArray())
                 {
-                    tasks.Add(RemoveGroupAsync(connection.ConnectionId, group));
+                    tasks.Add(RemoveGroupAsync(connection, group));
                 }
             }
 
             return Task.WhenAll(tasks);
         }
 
-        public override async Task AddGroupAsync(string connectionId, string groupName)
+        public override async Task AddGroupAsync(ConnectionContext connection, string groupName)
         {
             var groupChannel = typeof(THub).FullName + ".group." + groupName;
-            var connection = _connections[connectionId];
-            if (connection == null)
-            {
-                return;
-            }
+
             var groupNames = connection.Metadata.GetOrAdd(HubConnectionMetadataNames.Groups, _ => new HashSet<string>());
 
             lock (groupNames)
@@ -262,18 +255,12 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             }
         }
 
-        public override async Task RemoveGroupAsync(string connectionId, string groupName)
+        public override async Task RemoveGroupAsync(ConnectionContext connection, string groupName)
         {
             var groupChannel = typeof(THub).FullName + ".group." + groupName;
 
             GroupData group;
             if (!_groups.TryGetValue(groupChannel, out group))
-            {
-                return;
-            }
-
-            var connection = _connections[connectionId];
-            if (connection != null)
             {
                 return;
             }
@@ -314,10 +301,11 @@ namespace Microsoft.AspNetCore.SignalR.Redis
         {
             var protocol = connection.Metadata.Get<IHubProtocol>(HubConnectionMetadataNames.HubProtocol);
             var data = await protocol.WriteToArrayAsync(hubMessage);
+            var message = new Message(data, protocol.MessageType, endOfMessage: true);
 
             while (await connection.Transport.Output.WaitToWriteAsync())
             {
-                if (connection.Transport.Output.TryWrite(data))
+                if (connection.Transport.Output.TryWrite(message))
                 {
                     break;
                 }

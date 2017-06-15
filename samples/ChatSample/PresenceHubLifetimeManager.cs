@@ -12,20 +12,20 @@ using System.Linq;
 
 namespace ChatSample
 {
-    public class DefaultPresenceHublifetimeManager<THub> : PresenceHubLifetimeManager<THub, DefaultHubLifetimeManager<THub>>
+    public class DefaultPresenceHublifetimeMenager<THub> : PresenceHubLifetimeManager<THub, DefaultHubLifetimeManager<THub>>
         where THub : HubWithPresence
     {
-        public DefaultPresenceHublifetimeManager(IUserTracker<THub> userTracker, IServiceScopeFactory serviceScopeFactory,
+        public DefaultPresenceHublifetimeMenager(IUserTracker<THub> userTracker, IServiceScopeFactory serviceScopeFactory,
             ILoggerFactory loggerFactory, IServiceProvider serviceProvider)
             : base(userTracker, serviceScopeFactory, loggerFactory, serviceProvider)
         {
         }
     }
 
-    public class RedisPresenceHublifetimeManager<THub> : PresenceHubLifetimeManager<THub, RedisHubLifetimeManager<THub>>
+    public class RedisPresenceHublifetimeMenager<THub> : PresenceHubLifetimeManager<THub, RedisHubLifetimeManager<THub>>
     where THub : HubWithPresence
     {
-        public RedisPresenceHublifetimeManager(IUserTracker<THub> userTracker, IServiceScopeFactory serviceScopeFactory,
+        public RedisPresenceHublifetimeMenager(IUserTracker<THub> userTracker, IServiceScopeFactory serviceScopeFactory,
             ILoggerFactory loggerFactory, IServiceProvider serviceProvider)
             : base(userTracker, serviceScopeFactory, loggerFactory, serviceProvider)
         {
@@ -113,7 +113,7 @@ namespace ChatSample
 
                     hub.Clients = _hubContext.Clients;
                     hub.Context = new HubCallerContext(connection);
-                    hub.Groups = new GroupManager<THub>(this);
+                    hub.Groups = new GroupManager<THub>(connection, this);
 
                     try
                     {
@@ -157,14 +157,14 @@ namespace ChatSample
             return _wrappedHubLifetimeManager.InvokeUserAsync(userId, methodName, args);
         }
 
-        public override Task AddGroupAsync(string connectionId, string groupName)
+        public override Task AddGroupAsync(ConnectionContext connection, string groupName)
         {
-            return _wrappedHubLifetimeManager.AddGroupAsync(connectionId, groupName);
+            return _wrappedHubLifetimeManager.AddGroupAsync(connection, groupName);
         }
 
-        public override Task RemoveGroupAsync(string connectionId, string groupName)
+        public override Task RemoveGroupAsync(ConnectionContext connection, string groupName)
         {
-            return _wrappedHubLifetimeManager.RemoveGroupAsync(connectionId, groupName);
+            return _wrappedHubLifetimeManager.RemoveGroupAsync(connection, groupName);
         }
     }
 }
