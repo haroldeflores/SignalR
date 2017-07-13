@@ -28,7 +28,6 @@ namespace Microsoft.AspNetCore.Sockets.Client
         private TaskCompletionSource<object> _startTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         private TaskQueue _eventQueue = new TaskQueue();
         private readonly ITransportFactory _transportFactory;
-        private string _connectionId;
 
         private ReadableChannel<byte[]> Input => _transportChannel.In;
         private WritableChannel<SendMessage> Output => _transportChannel.Out;
@@ -112,24 +111,23 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
         private async Task StartAsyncInternal()
         {
-            _logger.HttpConnectionStarting();
+            _logger.LogDebug("Starting connection.");
 
             try
             {
                 var negotiationResponse = await Negotiate(Url, _httpClient, _logger);
-                _connectionId = negotiationResponse.ConnectionId;
 
                 // Connection is being stopped while start was in progress
                 if (_connectionState == ConnectionState.Disconnected)
                 {
-                    _logger.HttpConnectionClosed(_connectionId);
+                    _logger.LogDebug("Connection was closed from a different thread.");
                     return;
                 }
 
                 _transport = _transportFactory.CreateTransport(GetAvailableServerTransports(negotiationResponse));
 
                 var connectUrl = CreateConnectUrl(Url, negotiationResponse);
-                _logger.StartingTransport(_connectionId, _transport.GetType().Name, connectUrl);
+                _logger.LogDebug("Starting transport '{0}' with Url: {1}", _transport.GetType().Name, connectUrl);
                 await StartTransport(connectUrl);
             }
             catch
@@ -144,7 +142,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             {
                 var ignore = _eventQueue.Enqueue(() =>
                 {
-                    _logger.RaiseConnected(_connectionId);
+                    _logger.LogDebug("Raising Connected event");
 
                     Connected?.Invoke();
 
@@ -160,17 +158,17 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     // to make sure that the message removed from the channel is processed before we drain the queue.
                     // There is a short window between we start the channel and assign the _receiveLoopTask a value.
                     // To make sure that _receiveLoopTask can be awaited (i.e. is not null) we need to await _startTask.
-                    _logger.ProcessRemainingMessages(_connectionId);
+                    _logger.LogDebug("Ensuring all outstanding messages are processed.");
 
                     await _startTcs.Task;
                     await _receiveLoopTask;
 
-                    _logger.DrainEvents(_connectionId);
+                    _logger.LogDebug("Draining event queue");
                     await _eventQueue.Drain();
 
                     _httpClient.Dispose();
 
-                    _logger.RaiseClosed(_connectionId);
+                    _logger.LogDebug("Raising Closed event");
 
                     Closed?.Invoke(t.IsFaulted ? t.Exception.InnerException : null);
 
@@ -188,7 +186,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             try
             {
                 // Get a connection ID from the server
-                logger.EstablishingConnection(url);
+                logger.LogDebug("Establishing Connection at: {0}", url);
                 using (var request = new HttpRequestMessage(HttpMethod.Options, url))
                 using (var response = await httpClient.SendAsync(request))
                 {
@@ -198,7 +196,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             }
             catch (Exception ex)
             {
-                logger.ErrorWithNegotiation(url, ex);
+                logger.LogError("Failed to start connection. Error getting negotiation response from '{0}': {1}", url, ex);
                 throw;
             }
         }
@@ -262,11 +260,11 @@ namespace Microsoft.AspNetCore.Sockets.Client
             // Start the transport, giving it one end of the pipeline
             try
             {
-                await _transport.StartAsync(connectUrl, applicationSide, _connectionId);
+                await _transport.StartAsync(connectUrl, applicationSide);
             }
             catch (Exception ex)
             {
-                _logger.ErrorStartingTransport(_connectionId, _transport.GetType().Name, ex);
+                _logger.LogError("Failed to start connection. Error starting transport '{0}': {1}", _transport.GetType().Name, ex);
                 throw;
             }
         }
@@ -275,13 +273,13 @@ namespace Microsoft.AspNetCore.Sockets.Client
         {
             try
             {
-                _logger.HttpReceiveStarted(_connectionId);
+                _logger.LogTrace("Beginning receive loop.");
 
                 while (await Input.WaitToReadAsync())
                 {
                     if (_connectionState != ConnectionState.Connected)
                     {
-                        _logger.SkipRaisingReceiveEvent(_connectionId);
+                        _logger.LogDebug("Message received but connection is not connected. Skipping raising Received event.");
                         // drain
                         Input.TryRead(out _);
                         continue;
@@ -289,10 +287,10 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
                     if (Input.TryRead(out var buffer))
                     {
-                        _logger.ScheduleReceiveEvent(_connectionId);
+                        _logger.LogDebug("Scheduling raising Received event.");
                         _ = _eventQueue.Enqueue(() =>
                         {
-                            _logger.RaiseReceiveEvent(_connectionId);
+                            _logger.LogDebug("Raising Received event.");
 
                             // Making a copy of the Received handler to ensure that its not null
                             // Can't use the ? operator because we specifically want to check if the handler is null
@@ -307,7 +305,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     }
                     else
                     {
-                        _logger.FailedReadingMessage(_connectionId);
+                        _logger.LogDebug("Could not read message.");
                     }
                 }
 
@@ -316,10 +314,10 @@ namespace Microsoft.AspNetCore.Sockets.Client
             catch (Exception ex)
             {
                 Output.TryComplete(ex);
-                _logger.ErrorReceiving(_connectionId, ex);
+                _logger.LogError("Error receiving message: {0}", ex);
             }
 
-            _logger.EndReceive(_connectionId);
+            _logger.LogTrace("Ending receive loop");
         }
 
         public async Task SendAsync(byte[] data, CancellationToken cancellationToken = default(CancellationToken))
@@ -342,7 +340,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             var sendTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
             var message = new SendMessage(data, sendTcs);
 
-            _logger.SendingMessage(_connectionId);
+            _logger.LogDebug("Sending message");
 
             while (await Output.WaitToWriteAsync(cancellationToken))
             {
@@ -356,7 +354,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
         public async Task DisposeAsync()
         {
-            _logger.StoppingClient(_connectionId);
+            _logger.LogInformation("Stopping client.");
 
             if (Interlocked.Exchange(ref _connectionState, ConnectionState.Disconnected) == ConnectionState.Initial)
             {

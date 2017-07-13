@@ -3,264 +3,240 @@
 
 using System;
 using System.Collections.Generic;
+using System.Reactive.Linq;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Channels;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.AspNetCore.SignalR.Tests.Common;
 using Microsoft.AspNetCore.Sockets;
 using Microsoft.AspNetCore.Sockets.Client;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Logging.Console;
 using Newtonsoft.Json;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 {
-    [CollectionDefinition(Name)]
-    public class HubConnectionTestsCollection : ICollectionFixture<ServerFixture<Startup>>
+    public class HubConnectionTests : IDisposable
     {
-        public const string Name = "EndToEndTests";
-    }
+        private readonly TestServer _testServer;
+        private static readonly bool _verbose = string.Equals(Environment.GetEnvironmentVariable("SIGNALR_TEST_VERBOSE"), "1");
 
-    [Collection(HubConnectionTestsCollection.Name)]
-    public class HubConnectionTests : LoggedTest
-    {
-        private readonly ServerFixture<Startup> _serverFixture;
-        public HubConnectionTests(ServerFixture<Startup> serverFixture, ITestOutputHelper output)
-            : base(output)
+        public HubConnectionTests()
         {
-            if (serverFixture == null)
-            {
-                throw new ArgumentNullException(nameof(serverFixture));
-            }
-
-            _serverFixture = serverFixture;
+            var webHostBuilder = new WebHostBuilder().
+                ConfigureServices(services =>
+                {
+                    services.AddSignalR();
+                })
+                .ConfigureLogging(loggerFactory =>
+                {
+                    if (_verbose)
+                    {
+                        loggerFactory.AddConsole();
+                    }
+                })
+                .Configure(app =>
+                {
+                    app.UseSignalR(routes =>
+                    {
+                        routes.MapHub<TestHub>("hubs");
+                    });
+                });
+            _testServer = new TestServer(webHostBuilder);
         }
 
         [Theory]
-        [MemberData(nameof(HubProtocolsXTransports))]
-        public async Task CheckFixedMessage(IHubProtocol protocol, TransportType transport)
+        [MemberData(nameof(HubProtocols))]
+        public async Task CheckFixedMessage(IHubProtocol protocol)
         {
-            using (StartLog(out var loggerFactory))
+            var loggerFactory = CreateLogger();
+
+            var httpConnection = new HttpConnection(new Uri("http://test/hubs"), TransportType.LongPolling, loggerFactory, _testServer.CreateHandler());
+            var connection = new HubConnection(httpConnection, protocol, loggerFactory);
+            try
             {
-                var httpConnection = new HttpConnection(new Uri(_serverFixture.BaseUrl + "/hubs"), transport, loggerFactory);
-                var connection = new HubConnection(httpConnection, protocol, loggerFactory);
-                try
-                {
-                    await connection.StartAsync().OrTimeout();
+                await connection.StartAsync();
 
-                    var result = await connection.InvokeAsync<string>(nameof(TestHub.HelloWorld)).OrTimeout();
+                var result = await connection.InvokeAsync<string>(nameof(TestHub.HelloWorld));
 
-                    Assert.Equal("Hello World!", result);
-                }
-                catch (Exception ex)
-                {
-                    loggerFactory.CreateLogger<HubConnectionTests>().LogError(ex, "Exception from test");
-                    throw;
-                }
-                finally
-                {
-                    await connection.DisposeAsync().OrTimeout();
-                }
+                Assert.Equal("Hello World!", result);
             }
-        }
-
-        [Theory]
-        [MemberData(nameof(HubProtocolsXTransports))]
-        public async Task CanSendAndReceiveMessage(IHubProtocol protocol, TransportType transport)
-        {
-            using (StartLog(out var loggerFactory))
+            finally
             {
-                const string originalMessage = "SignalR";
-
-                var httpConnection = new HttpConnection(new Uri(_serverFixture.BaseUrl + "/hubs"), transport, loggerFactory);
-                var connection = new HubConnection(httpConnection, protocol, loggerFactory);
-                try
-                {
-                    await connection.StartAsync().OrTimeout();
-
-                    var result = await connection.InvokeAsync<string>(nameof(TestHub.Echo), originalMessage).OrTimeout();
-
-                    Assert.Equal(originalMessage, result);
-                }
-                catch (Exception ex)
-                {
-                    loggerFactory.CreateLogger<HubConnectionTests>().LogError(ex, "Exception from test");
-                    throw;
-                }
-                finally
-                {
-                    await connection.DisposeAsync().OrTimeout();
-                }
+                await connection.DisposeAsync();
             }
         }
 
         [Theory]
-        [MemberData(nameof(HubProtocolsXTransports))]
-        public async Task MethodsAreCaseInsensitive(IHubProtocol protocol, TransportType transport)
+        [MemberData(nameof(HubProtocols))]
+        public async Task CanSendAndReceiveMessage(IHubProtocol protocol)
         {
-            using (StartLog(out var loggerFactory))
+            var loggerFactory = CreateLogger();
+            const string originalMessage = "SignalR";
+
+            var httpConnection = new HttpConnection(new Uri("http://test/hubs"), TransportType.LongPolling, loggerFactory, _testServer.CreateHandler());
+            var connection = new HubConnection(httpConnection, protocol, loggerFactory);
+            try
             {
-                const string originalMessage = "SignalR";
+                await connection.StartAsync();
 
-                var httpConnection = new HttpConnection(new Uri(_serverFixture.BaseUrl + "/hubs"), transport, loggerFactory);
-                var connection = new HubConnection(httpConnection, protocol, loggerFactory);
-                try
-                {
-                    await connection.StartAsync().OrTimeout();
+                var result = await connection.InvokeAsync<string>(nameof(TestHub.Echo), originalMessage);
 
-                    var result = await connection.InvokeAsync<string>(nameof(TestHub.Echo).ToLowerInvariant(), originalMessage).OrTimeout();
-
-                    Assert.Equal(originalMessage, result);
-                }
-                catch (Exception ex)
-                {
-                    loggerFactory.CreateLogger<HubConnectionTests>().LogError(ex, "Exception from test");
-                    throw;
-                }
-                finally
-                {
-                    await connection.DisposeAsync().OrTimeout();
-                }
+                Assert.Equal(originalMessage, result);
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
         [Theory]
-        [MemberData(nameof(HubProtocolsXTransports))]
-        public async Task CanInvokeClientMethodFromServer(IHubProtocol protocol, TransportType transport)
+        [MemberData(nameof(HubProtocols))]
+        public async Task MethodsAreCaseInsensitive(IHubProtocol protocol)
         {
-            using (StartLog(out var loggerFactory))
+            var loggerFactory = CreateLogger();
+            const string originalMessage = "SignalR";
+
+            var httpConnection = new HttpConnection(new Uri("http://test/hubs"), TransportType.LongPolling, loggerFactory, _testServer.CreateHandler());
+            var connection = new HubConnection(httpConnection, protocol, loggerFactory);
+            try
             {
-                const string originalMessage = "SignalR";
+                await connection.StartAsync();
 
-                var httpConnection = new HttpConnection(new Uri(_serverFixture.BaseUrl + "/hubs"), transport, loggerFactory);
-                var connection = new HubConnection(httpConnection, protocol, loggerFactory);
-                try
-                {
-                    await connection.StartAsync().OrTimeout();
+                var result = await connection.InvokeAsync<string>(nameof(TestHub.Echo).ToLowerInvariant(), originalMessage);
 
-                    var tcs = new TaskCompletionSource<string>();
-                    connection.On<string>("Echo", tcs.SetResult);
-
-                    await connection.InvokeAsync(nameof(TestHub.CallEcho), originalMessage).OrTimeout();
-
-                    Assert.Equal(originalMessage, await tcs.Task.OrTimeout());
-                }
-                catch (Exception ex)
-                {
-                    loggerFactory.CreateLogger<HubConnectionTests>().LogError(ex, "Exception from test");
-                    throw;
-                }
-                finally
-                {
-                    await connection.DisposeAsync().OrTimeout();
-                }
+                Assert.Equal(originalMessage, result);
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
         [Theory]
-        [MemberData(nameof(HubProtocolsXTransports))]
-        public async Task CanStreamClientMethodFromServer(IHubProtocol protocol, TransportType transport)
+        [MemberData(nameof(HubProtocols))]
+        public async Task CanInvokeClientMethodFromServer(IHubProtocol protocol)
         {
-            using (StartLog(out var loggerFactory))
+            var loggerFactory = CreateLogger();
+            const string originalMessage = "SignalR";
+
+            var httpConnection = new HttpConnection(new Uri("http://test/hubs"), TransportType.LongPolling, loggerFactory, _testServer.CreateHandler());
+            var connection = new HubConnection(httpConnection, protocol, loggerFactory);
+            try
             {
-                var httpConnection = new HttpConnection(new Uri(_serverFixture.BaseUrl + "/hubs"), transport, loggerFactory);
-                var connection = new HubConnection(httpConnection, protocol, loggerFactory);
-                try
-                {
-                    await connection.StartAsync().OrTimeout();
+                await connection.StartAsync();
 
-                    var tcs = new TaskCompletionSource<string>();
+                var tcs = new TaskCompletionSource<string>();
+                connection.On<string>("Echo", tcs.SetResult);
 
-                    var results = await connection.Stream<string>(nameof(TestHub.Stream)).ReadAllAsync().OrTimeout();
+                await connection.InvokeAsync(nameof(TestHub.CallEcho), originalMessage).OrTimeout();
 
-                    Assert.Equal(new[] { "a", "b", "c" }, results.ToArray());
-                }
-                catch (Exception ex)
-                {
-                    loggerFactory.CreateLogger<HubConnectionTests>().LogError(ex, "Exception from test");
-                    throw;
-                }
-                finally
-                {
-                    await connection.DisposeAsync().OrTimeout();
-                }
+                Assert.Equal(originalMessage, await tcs.Task.OrTimeout());
+            }
+            finally
+            {
+                await connection.DisposeAsync().OrTimeout();
             }
         }
 
         [Theory]
-        [MemberData(nameof(HubProtocolsXTransports))]
-        public async Task ServerClosesConnectionIfHubMethodCannotBeResolved(IHubProtocol hubProtocol, TransportType transport)
+        [MemberData(nameof(HubProtocols))]
+        public async Task CanStreamClientMethodFromServer(IHubProtocol protocol)
         {
-            using (StartLog(out var loggerFactory))
+            var loggerFactory = CreateLogger();
+
+            var httpConnection = new HttpConnection(new Uri("http://test/hubs"), TransportType.LongPolling, loggerFactory, _testServer.CreateHandler());
+            var connection = new HubConnection(httpConnection, protocol, loggerFactory);
+            try
             {
-                var httpConnection = new HttpConnection(new Uri(_serverFixture.BaseUrl + "/hubs"), transport, loggerFactory);
-                var connection = new HubConnection(httpConnection, hubProtocol, loggerFactory);
-                try
-                {
-                    await connection.StartAsync().OrTimeout();
+                await connection.StartAsync();
 
-                    var ex = await Assert.ThrowsAnyAsync<Exception>(
-                        async () => await connection.InvokeAsync("!@#$%")).OrTimeout();
+                var tcs = new TaskCompletionSource<string>();
 
-                    Assert.Equal("Unknown hub method '!@#$%'", ex.Message);
-                }
-                catch (Exception ex)
-                {
-                    loggerFactory.CreateLogger<HubConnectionTests>().LogError(ex, "Exception from test");
-                    throw;
-                }
-                finally
-                {
-                    await connection.DisposeAsync().OrTimeout();
-                }
+                var results = await connection.Stream<string>(nameof(TestHub.Stream)).ReadAllAsync().OrTimeout();
+
+                Assert.Equal(new[] { "a", "b", "c" }, results.ToArray());
+            }
+            finally
+            {
+                await connection.DisposeAsync().OrTimeout();
             }
         }
 
-        public static IEnumerable<object []> HubProtocolsXTransports()
+        [Theory]
+        [MemberData(nameof(HubProtocols))]
+        public async Task ServerClosesConnectionIfHubMethodCannotBeResolved(IHubProtocol hubProtocol)
         {
-            foreach (var protocol in HubProtocols)
+            var loggerFactory = CreateLogger();
+
+            var httpConnection = new HttpConnection(new Uri("http://test/hubs"), TransportType.LongPolling, loggerFactory, _testServer.CreateHandler());
+            var connection = new HubConnection(httpConnection, hubProtocol, loggerFactory);
+            try
             {
-                foreach (var transport in TransportTypes())
-                {
-                    yield return new object[] { protocol, transport };
-                }
+                await connection.StartAsync();
+
+                var ex = await Assert.ThrowsAnyAsync<Exception>(
+                    async () => await connection.InvokeAsync("!@#$%"));
+
+                Assert.Equal("Unknown hub method '!@#$%'", ex.Message);
+            }
+            finally
+            {
+                await connection.DisposeAsync();
             }
         }
 
-        public static IEnumerable<IHubProtocol> HubProtocols =>
-            new IHubProtocol[]
+        public static IEnumerable<object[]> HubProtocols() =>
+            new[]
             {
-                new JsonHubProtocol(new JsonSerializer()),
-                new MessagePackHubProtocol(),
+                new object[] { new JsonHubProtocol(new JsonSerializer()) },
+                new object[] { new MessagePackHubProtocol() },
             };
 
-        public static IEnumerable<TransportType> TransportTypes()
+        public void Dispose()
         {
-            if (WebsocketsSupported())
+            _testServer.Dispose();
+        }
+
+        private static ILoggerFactory CreateLogger()
+        {
+            var serviceCollection = new ServiceCollection();
+
+            serviceCollection.AddLogging(builder =>
             {
-                // TODO: Currently we are always sending Text messages over websockets which does not work
-                // with binary protocols. It is getting fixed separately.
-                // The tests are also failing on full framework when using WebSockets transport
-                // due to: https://github.com/aspnet/SignalR/issues/568
-                // yield return TransportType.WebSockets;
+                builder.AddConsole();
+                builder.AddFilter<ConsoleLoggerProvider>(level => level >= (_verbose ? LogLevel.Trace : LogLevel.Error));
+                builder.AddDebug();
+            });
+
+            return serviceCollection.BuildServiceProvider().GetRequiredService<ILoggerFactory>();
+        }
+
+        public class TestHub : Hub
+        {
+            public string HelloWorld()
+            {
+                return "Hello World!";
             }
-            yield return TransportType.ServerSentEvents;
-            yield return TransportType.LongPolling;
 
-            bool WebsocketsSupported()
+            public string Echo(string message)
             {
-                try
-                {
-                    new System.Net.WebSockets.ClientWebSocket();
-                }
-                catch (PlatformNotSupportedException)
-                {
-                    return false;
-                }
+                return message;
+            }
 
-                return true;
+            public async Task CallEcho(string message)
+            {
+                await Clients.Client(Context.ConnectionId).InvokeAsync("Echo", message);
+            }
+
+            public IObservable<string> Stream()
+            {
+                return new[] { "a", "b", "c" }.ToObservable();
             }
         }
     }

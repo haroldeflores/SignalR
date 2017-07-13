@@ -9,7 +9,6 @@ using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Channels;
-using Microsoft.AspNetCore.Sockets.Client.Internal;
 using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Sockets.Client
@@ -19,10 +18,9 @@ namespace Microsoft.AspNetCore.Sockets.Client
         private static readonly string DefaultUserAgent = "Microsoft.AspNetCore.SignalR.Client/0.0.0";
         public static readonly ProductInfoHeaderValue DefaultUserAgentHeader = ProductInfoHeaderValue.Parse(DefaultUserAgent);
 
-        public static async Task SendMessages(Uri sendUrl, Channel<byte[], SendMessage> application, HttpClient httpClient,
-            CancellationTokenSource transportCts, ILogger logger, string connectionId)
+        public static async Task SendMessages(Uri sendUrl, Channel<byte[], SendMessage> application, HttpClient httpClient, CancellationTokenSource transportCts, ILogger logger)
         {
-            logger.SendStarted(connectionId);
+            logger.LogInformation("Starting the send loop");
             IList<SendMessage> messages = null;
             try
             {
@@ -37,7 +35,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
                     if (messages.Count > 0)
                     {
-                        logger.SendingMessages(connectionId, messages.Count, sendUrl);
+                        logger.LogDebug("Sending {0} message(s) to the server using url: {1}", messages.Count, sendUrl);
 
                         // Send them in a single post
                         var request = new HttpRequestMessage(HttpMethod.Post, sendUrl);
@@ -63,7 +61,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                         var response = await httpClient.SendAsync(request);
                         response.EnsureSuccessStatusCode();
 
-                        logger.SentSuccessfully(connectionId);
+                        logger.LogDebug("Message(s) sent successfully");
                         foreach (var message in messages)
                         {
                             message.SendResult?.TrySetResult(null);
@@ -71,7 +69,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     }
                     else
                     {
-                        logger.NoMessages(connectionId);
+                        logger.LogDebug("No messages in batch to send");
                     }
                 }
             }
@@ -86,11 +84,10 @@ namespace Microsoft.AspNetCore.Sockets.Client
                         message.SendResult?.TrySetCanceled();
                     }
                 }
-                logger.SendCanceled(connectionId);
             }
             catch (Exception ex)
             {
-                logger.ErrorSending(connectionId, sendUrl, ex);
+                logger.LogError("Error while sending to '{0}': {1}", sendUrl, ex);
                 if (messages != null)
                 {
                     foreach (var message in messages)
@@ -107,7 +104,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                 transportCts.Cancel();
             }
 
-            logger.SendStopped(connectionId);
+            logger.LogInformation("Send loop stopped");
         }
     }
 }

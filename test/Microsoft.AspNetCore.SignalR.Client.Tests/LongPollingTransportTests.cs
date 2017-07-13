@@ -12,6 +12,7 @@ using System.Threading.Tasks.Channels;
 using Microsoft.AspNetCore.SignalR.Tests.Common;
 using Microsoft.AspNetCore.Sockets.Client;
 using Microsoft.AspNetCore.Sockets.Internal;
+using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.Protected;
 using Xunit;
@@ -36,14 +37,14 @@ namespace Microsoft.AspNetCore.Client.Tests
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
 
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
                     var transportToConnection = Channel.CreateUnbounded<byte[]>();
                     var channelConnection = new ChannelConnection<SendMessage, byte[]>(connectionToTransport, transportToConnection);
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     transportActiveTask = longPollingTransport.Running;
 
@@ -73,13 +74,13 @@ namespace Microsoft.AspNetCore.Client.Tests
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
 
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
                     var transportToConnection = Channel.CreateUnbounded<byte[]>();
                     var channelConnection = ChannelConnection.Create(connectionToTransport, transportToConnection);
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     await longPollingTransport.Running.OrTimeout();
                     Assert.True(transportToConnection.In.Completion.IsCompleted);
@@ -126,13 +127,13 @@ namespace Microsoft.AspNetCore.Client.Tests
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
 
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
                     var transportToConnection = Channel.CreateUnbounded<byte[]>();
                     var channelConnection = new ChannelConnection<SendMessage, byte[]>(connectionToTransport, transportToConnection);
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     var data = await transportToConnection.In.ReadAllAsync().OrTimeout();
                     await longPollingTransport.Running.OrTimeout();
@@ -162,13 +163,13 @@ namespace Microsoft.AspNetCore.Client.Tests
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
                     var transportToConnection = Channel.CreateUnbounded<byte[]>();
                     var channelConnection = new ChannelConnection<SendMessage, byte[]>(connectionToTransport, transportToConnection);
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     var exception =
                         await Assert.ThrowsAsync<HttpRequestException>(async () => await transportToConnection.In.Completion.OrTimeout());
@@ -198,13 +199,13 @@ namespace Microsoft.AspNetCore.Client.Tests
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
                     var transportToConnection = Channel.CreateUnbounded<byte[]>();
                     var channelConnection = new ChannelConnection<SendMessage, byte[]>(connectionToTransport, transportToConnection);
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     await connectionToTransport.Out.WriteAsync(new SendMessage());
 
@@ -239,13 +240,13 @@ namespace Microsoft.AspNetCore.Client.Tests
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
                     var transportToConnection = Channel.CreateUnbounded<byte[]>();
                     var channelConnection = new ChannelConnection<SendMessage, byte[]>(connectionToTransport, transportToConnection);
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     connectionToTransport.Out.Complete();
 
@@ -288,7 +289,7 @@ namespace Microsoft.AspNetCore.Client.Tests
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
@@ -296,7 +297,7 @@ namespace Microsoft.AspNetCore.Client.Tests
                     var channelConnection = new ChannelConnection<SendMessage, byte[]>(connectionToTransport, transportToConnection);
 
                     // Start the transport
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     // Wait for the transport to finish
                     await longPollingTransport.Running.OrTimeout();
@@ -346,7 +347,7 @@ namespace Microsoft.AspNetCore.Client.Tests
 
             using (var httpClient = new HttpClient(mockHttpHandler.Object))
             {
-                var longPollingTransport = new LongPollingTransport(httpClient);
+                var longPollingTransport = new LongPollingTransport(httpClient, new LoggerFactory());
                 try
                 {
                     var connectionToTransport = Channel.CreateUnbounded<SendMessage>();
@@ -361,7 +362,7 @@ namespace Microsoft.AspNetCore.Client.Tests
                     await connectionToTransport.Out.WriteAsync(new SendMessage(Encoding.UTF8.GetBytes("World"), tcs2)).OrTimeout();
 
                     // Start the transport
-                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection, connectionId: string.Empty);
+                    await longPollingTransport.StartAsync(new Uri("http://fakeuri.org"), channelConnection);
 
                     connectionToTransport.Out.Complete();
 
