@@ -21,7 +21,7 @@ using Xunit.Abstractions;
 namespace Microsoft.AspNetCore.SignalR.Tests
 {
     [CollectionDefinition(Name)]
-    public class EndToEndTestsCollection : ICollectionFixture<ServerFixture>
+    public class EndToEndTestsCollection : ICollectionFixture<ServerFixture<Startup>>
     {
         public const string Name = "EndToEndTests";
     }
@@ -29,9 +29,9 @@ namespace Microsoft.AspNetCore.SignalR.Tests
     [Collection(EndToEndTestsCollection.Name)]
     public class EndToEndTests : LoggedTest
     {
-        private readonly ServerFixture _serverFixture;
+        private readonly ServerFixture<Startup> _serverFixture;
 
-        public EndToEndTests(ServerFixture serverFixture, ITestOutputHelper output) : base(output)
+        public EndToEndTests(ServerFixture<Startup> serverFixture, ITestOutputHelper output) : base(output)
         {
             if (serverFixture == null)
             {
@@ -129,6 +129,11 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                     await closeTcs.Task.OrTimeout();
                 }
+                catch (Exception ex)
+                {
+                    logger.LogInformation(ex, "Test threw exception");
+                    throw;
+                }
                 finally
                 {
                     logger.LogInformation("Disposing Connection");
@@ -181,6 +186,11 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                     var receivedData = await receiveTcs.Task.OrTimeout();
                     Assert.Equal(message, Encoding.UTF8.GetString(receivedData));
                     logger.LogInformation("Completed receive");
+                }
+                catch (Exception ex)
+                {
+                    logger.LogInformation(ex, "Test threw exception");
+                    throw;
                 }
                 finally
                 {
@@ -240,6 +250,11 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                     await closeTcs.Task.OrTimeout();
                 }
+                catch (Exception ex)
+                {
+                    logger.LogInformation(ex, "Test threw exception");
+                    throw;
+                }
                 finally
                 {
                     logger.LogInformation("Disposing Connection");
@@ -249,7 +264,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             }
         }
 
-        public static IEnumerable<object[]> TransportTypes() =>
+        public static IEnumerable<object[]> TransportTypes =>
             new[]
             {
                 new object[] { TransportType.WebSockets },
