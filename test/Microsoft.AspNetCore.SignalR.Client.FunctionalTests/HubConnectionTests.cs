@@ -177,8 +177,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
                     var tcs = new TaskCompletionSource<string>();
 
-                    var channel = await connection.StreamAsync<string>("Stream");
-                    var results = await channel.ReadAllAsync().OrTimeout();
+                    var results = await connection.Stream<string>("Stream").ReadAllAsync().OrTimeout();
 
                     Assert.Equal(new[] { "a", "b", "c" }, results.ToArray());
                 }
@@ -240,7 +239,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
             }
         }
 
-        public static string[] HubPaths = new[] { "/default", "/dynamic" };
+        public static string[] HubPaths = new[] { "/default", "/dynamic", "/hubT" };
 
         public static IEnumerable<IHubProtocol> HubProtocols =>
             new IHubProtocol[]
