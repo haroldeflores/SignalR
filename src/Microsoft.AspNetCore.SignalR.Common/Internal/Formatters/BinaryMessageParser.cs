@@ -26,17 +26,20 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Formatters
                 throw new FormatException("Messages over 2GB in size are not supported");
             }
 
+            // Skip over the length
+            var remaining = buffer.Slice(sizeof(long));
+
             // We don't have enough data
-            if (buffer.Length < (int)length + sizeof(long))
+            while (remaining.Length < (int)length)
             {
                 return false;
             }
 
             // Get the payload
-            payload = buffer.Slice(sizeof(long), (int)length);
+            payload = remaining.Slice(0, (int)length);
 
             // Skip the payload
-            buffer = buffer.Slice((int)length + sizeof(long));
+            buffer = remaining.Slice((int)length);
             return true;
         }
     }

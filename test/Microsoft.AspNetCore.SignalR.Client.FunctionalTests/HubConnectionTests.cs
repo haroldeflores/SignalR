@@ -240,13 +240,13 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
             }
         }
 
-        public static string[] HubPaths = new[] { "/default", "/dynamic", "/hubT" };
+        public static string[] HubPaths = new[] { "/default", "/dynamic" };
 
         public static IEnumerable<IHubProtocol> HubProtocols =>
             new IHubProtocol[]
             {
                 new JsonHubProtocol(new JsonSerializer()),
-                new MessagePackHubProtocol(),
+                new MessagePackHubProtocol(MessagePackHubProtocol.CreateDefaultSerializationContext()),
             };
 
         public static IEnumerable<TransportType> TransportTypes()
