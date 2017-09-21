@@ -53,14 +53,14 @@
     if (typeof Promise === 'undefined')
     {
         document.write(
-            '<script type="text/javascript" src="lib/signalr-client/signalr-clientES5-1.0.0-alpha2.js"><\/script>' +
-            '<script type="text/javascript" src="lib/signalr-client/signalr-msgpackprotocolES5-1.0.0-alpha2.js"><\/script>');
+            '<script type="text/javascript" src="lib/signalr-client/signalr-clientES5.js"><\/script>' +
+            '<script type="text/javascript" src="lib/signalr-client/signalr-msgpackprotocolES5.js"><\/script>');
     }
     else
     {
         document.write(
-            '<script type="text/javascript" src="lib/signalr-client/signalr-client-1.0.0-alpha2.js"><\/script>' +
-            '<script type="text/javascript" src="lib/signalr-client/signalr-msgpackprotocol-1.0.0-alpha2.js"><\/script>');
+            '<script type="text/javascript" src="lib/signalr-client/signalr-client.js"><\/script>' +
+            '<script type="text/javascript" src="lib/signalr-client/signalr-msgpackprotocol.js"><\/script>');
     }
 </script>
 <script src="utils.js"></script>
@@ -104,19 +104,20 @@ click('connect', function(event) {
     connectButton.disabled = true;
     disconnectButton.disabled = false;
     console.log('http://' + document.location.host + '/' + hubRoute);
-    connection = new signalR.HubConnection(hubRoute, logger, { transport: transportType, logger: logger });
+    let http = new signalR.HttpConnection('http://' + document.location.host + '/' + hubRoute, { transport: transportType, logger: logger });
+    connection = new signalR.HubConnection(http, logger);
     connection.on('Send', function(msg) {
         addLine('message-list', msg);
     });
 
-    connection.onclose(function(e) {
+    connection.onClosed = function(e) {
         if (e) {
             addLine('message-list', 'Connection closed with error: ' + e, 'red');
         }
         else {
             addLine('message-list', 'Disconnected', 'green');
         }
-    });
+    }
 
     connection.start()
         .then(function() {

@@ -152,8 +152,8 @@ describe("Connection", () => {
                 return Promise.reject("");
             },
             stop(): void { },
-            onreceive: undefined,
-            onclose: undefined,
+            onDataReceived: undefined,
+            onClosed: undefined,
         }
 
         let options: IHttpConnectionOptions = {
@@ -249,8 +249,8 @@ describe("Connection", () => {
                 connect(url: string, requestedTransferMode: TransferMode): Promise<TransferMode> { return Promise.resolve(transportTransferMode); },
                 send(data: any): Promise<void> { return Promise.resolve(); },
                 stop(): void {},
-                onreceive: null,
-                onclose: null,
+                onDataReceived: null,
+                onClosed: null,
                 mode: transportTransferMode
             } as ITransport;
 

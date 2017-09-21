@@ -11,6 +11,6 @@ export interface IConnection {
     send(data: any): Promise<void>;
     stop(): void;
 
-    onreceive: DataReceived;
-    onclose: ConnectionClosed;
+    onDataReceived: DataReceived;
+    onClosed: ConnectionClosed;
 }

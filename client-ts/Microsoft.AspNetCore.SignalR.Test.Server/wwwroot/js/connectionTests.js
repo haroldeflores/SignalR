@@ -10,14 +10,14 @@ describe('connection', function () {
             var connection = new signalR.HttpConnection(ECHOENDPOINT_URL);
 
             var received = "";
-            connection.onreceive = function (data) {
+            connection.onDataReceived = function (data) {
                 received += data;
                 if (data == message) {
                     connection.stop();
                 }
             };
 
-            connection.onclose = function (error) {
+            connection.onClosed = function (error) {
                 expect(error).toBeUndefined();
                 done();
             };
@@ -42,14 +42,14 @@ describe('connection', function () {
             });
 
             var received = "";
-            connection.onreceive = function (data) {
+            connection.onDataReceived = function (data) {
                 received += data;
                 if (data == message) {
                     connection.stop();
                 }
             };
 
-            connection.onclose = function (error) {
+            connection.onClosed = function (error) {
                 expect(error).toBeUndefined();
                 done();
             };
