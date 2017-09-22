@@ -18,13 +18,12 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
         public static IHubConnectionBuilder WithJsonProtocol(this IHubConnectionBuilder hubConnectionBuilder)
         {
-            return hubConnectionBuilder.WithHubProtocol(new JsonHubProtocol());
+            return hubConnectionBuilder.WithHubProtocol(new JsonHubProtocol(new JsonSerializer()));
         }
 
         public static IHubConnectionBuilder WithMessagePackProtocol(this IHubConnectionBuilder hubConnectionBuilder)
         {
-            return hubConnectionBuilder.WithHubProtocol(
-                new MessagePackHubProtocol());
+            return hubConnectionBuilder.WithHubProtocol(new MessagePackHubProtocol());
         }
 
         public static IHubConnectionBuilder WithLoggerFactory(this IHubConnectionBuilder hubConnectionBuilder, ILoggerFactory loggerFactory)
