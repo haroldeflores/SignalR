@@ -11,7 +11,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Channels;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.SignalR.Core.Internal;
 using Microsoft.AspNetCore.SignalR.Features;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Encoders;
@@ -77,19 +76,26 @@ namespace Microsoft.AspNetCore.SignalR
             var protocolReaderWriter = connectionContext.ProtocolReaderWriter;
             async Task WriteToTransport()
             {
-                while (await output.In.WaitToReadAsync())
+                try
                 {
-                    while (output.In.TryRead(out var hubMessage))
+                    while (await output.In.WaitToReadAsync())
                     {
-                        var buffer = protocolReaderWriter.WriteMessage(hubMessage);
-                        while (await connection.Transport.Out.WaitToWriteAsync())
+                        while (output.In.TryRead(out var hubMessage))
                         {
-                            if (connection.Transport.Out.TryWrite(buffer))
+                            var buffer = protocolReaderWriter.WriteMessage(hubMessage);
+                            while (await connection.Transport.Out.WaitToWriteAsync())
                             {
-                                break;
+                                if (connection.Transport.Out.TryWrite(buffer))
+                                {
+                                    break;
+                                }
                             }
                         }
                     }
+                }
+                catch (Exception ex)
+                {
+                    connectionContext.Abort(ex);
                 }
             }
 
@@ -144,7 +150,7 @@ namespace Microsoft.AspNetCore.SignalR
 
                                 connection.ProtocolReaderWriter = new HubProtocolReaderWriter(protocol, dataEncoder);
 
-                                _logger.UsingHubProtocol(protocol.Name);
+                                _logger.LogInformation("Using HubProtocol '{protocol}'.", protocol.Name);
 
                                 return true;
                             }
@@ -154,7 +160,7 @@ namespace Microsoft.AspNetCore.SignalR
             }
             catch (OperationCanceledException)
             {
-                _logger.NegotiateCanceled();
+                _logger.LogDebug("Negotiate was canceled.");
             }
 
             return false;
@@ -170,7 +176,7 @@ namespace Microsoft.AspNetCore.SignalR
             }
             catch (Exception ex)
             {
-                _logger.ErrorProcessingRequest(ex);
+                _logger.LogError(0, ex, "Error when processing requests.");
                 await HubOnDisconnectedAsync(connection, ex);
                 throw;
             }
@@ -199,7 +205,7 @@ namespace Microsoft.AspNetCore.SignalR
             }
             catch (Exception ex)
             {
-                _logger.ErrorInvokingHubMethod("OnConnectedAsync", ex);
+                _logger.LogError(0, ex, "Error when invoking OnConnectedAsync on hub.");
                 throw;
             }
         }
@@ -238,14 +244,14 @@ namespace Microsoft.AspNetCore.SignalR
             }
             catch (Exception ex)
             {
-                _logger.ErrorInvokingHubMethod("OnDisconnectedAsync", ex);
+                _logger.LogError(0, ex, "Error when invoking OnDisconnectedAsync on hub.");
                 throw;
             }
         }
 
         private async Task DispatchMessagesAsync(HubConnectionContext connection)
         {
-            // Since we dispatch multiple hub invocations in parallel, we need a way to communicate failure back to the main processing loop. 
+            // Since we dispatch multiple hub invocations in parallel, we need a way to communicate failure back to the main processing loop.
             // This is done by aborting the connection.
 
             try
@@ -261,7 +267,10 @@ namespace Microsoft.AspNetCore.SignalR
                                 switch (hubMessage)
                                 {
                                     case InvocationMessage invocationMessage:
-                                        _logger.ReceivedHubInvocation(invocationMessage);
+                                        if (_logger.IsEnabled(LogLevel.Debug))
+                                        {
+                                            _logger.LogDebug("Received hub invocation: {invocation}", invocationMessage);
+                                        }
 
                                         // Don't wait on the result of execution, continue processing other
                                         // incoming messages on this connection.
@@ -270,7 +279,7 @@ namespace Microsoft.AspNetCore.SignalR
 
                                     // Other kind of message we weren't expecting
                                     default:
-                                        _logger.UnsupportedMessageReceived(hubMessage.GetType().FullName);
+                                        _logger.LogError("Received unsupported message of type '{messageType}'", hubMessage.GetType().FullName);
                                         throw new NotSupportedException($"Received unsupported message: {hubMessage}");
                                 }
                             }
@@ -305,7 +314,7 @@ namespace Microsoft.AspNetCore.SignalR
             if (!_methods.TryGetValue(invocationMessage.Target, out var descriptor))
             {
                 // Send an error to the client. Then let the normal completion process occur
-                _logger.UnknownHubMethod(invocationMessage.Target);
+                _logger.LogError("Unknown hub method '{method}'", invocationMessage.Target);
                 await SendMessageAsync(connection, CompletionMessage.WithError(invocationMessage.InvocationId, $"Unknown hub method '{invocationMessage.Target}'"));
             }
             else
@@ -325,7 +334,7 @@ namespace Microsoft.AspNetCore.SignalR
             }
 
             // Output is closed. Cancel this invocation completely
-            _logger.OutboundChannelClosed();
+            _logger.LogWarning("Outbound channel was closed while trying to write hub message");
             throw new OperationCanceledException("Outbound channel was closed while trying to write hub message");
         }
 
@@ -337,7 +346,7 @@ namespace Microsoft.AspNetCore.SignalR
             {
                 if (!await IsHubMethodAuthorized(scope.ServiceProvider, connection.User, descriptor.Policies))
                 {
-                    _logger.HubMethodNotAuthorized(invocationMessage.Target);
+                    _logger.LogDebug("Failed to invoke {hubMethod} because user is unauthorized", invocationMessage.Target);
                     if (!invocationMessage.NonBlocking)
                     {
                         await SendMessageAsync(connection, CompletionMessage.WithError(invocationMessage.InvocationId, $"Failed to invoke '{invocationMessage.Target}' because user is unauthorized"));
@@ -373,18 +382,18 @@ namespace Microsoft.AspNetCore.SignalR
 
                     if (IsStreamed(connection, methodExecutor, result, methodExecutor.MethodReturnType, out var enumerator))
                     {
-                        _logger.StreamingResult(invocationMessage.InvocationId, methodExecutor.MethodReturnType.FullName);
+                        _logger.LogTrace("[{connectionId}/{invocationId}] Streaming result of type {resultType}", connection.ConnectionId, invocationMessage.InvocationId, methodExecutor.MethodReturnType.FullName);
                         await StreamResultsAsync(invocationMessage.InvocationId, connection, enumerator);
                     }
                     else if (!invocationMessage.NonBlocking)
                     {
-                        _logger.SendingResult(invocationMessage.InvocationId, methodExecutor.MethodReturnType.FullName);
+                        _logger.LogTrace("[{connectionId}/{invocationId}] Sending result of type {resultType}", connection.ConnectionId, invocationMessage.InvocationId, methodExecutor.MethodReturnType.FullName);
                         await SendMessageAsync(connection, CompletionMessage.WithResult(invocationMessage.InvocationId, result));
                     }
                 }
                 catch (TargetInvocationException ex)
                 {
-                    _logger.FailedInvokingHubMethod(invocationMessage.Target, ex);
+                    _logger.LogError(0, ex, "Failed to invoke hub method");
                     if (!invocationMessage.NonBlocking)
                     {
                         await SendMessageAsync(connection, CompletionMessage.WithError(invocationMessage.InvocationId, ex.InnerException.Message));
@@ -392,7 +401,7 @@ namespace Microsoft.AspNetCore.SignalR
                 }
                 catch (Exception ex)
                 {
-                    _logger.FailedInvokingHubMethod(invocationMessage.Target, ex);
+                    _logger.LogError(0, ex, "Failed to invoke hub method");
                     if (!invocationMessage.NonBlocking)
                     {
                         await SendMessageAsync(connection, CompletionMessage.WithError(invocationMessage.InvocationId, ex.Message));
@@ -500,7 +509,10 @@ namespace Microsoft.AspNetCore.SignalR
                 var authorizeAttributes = methodInfo.GetCustomAttributes<AuthorizeAttribute>(inherit: true);
                 _methods[methodName] = new HubMethodDescriptor(executor, authorizeAttributes);
 
-                _logger.HubMethodBound(methodName);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug("Hub method '{methodName}' is bound", methodName);
+                }
             }
         }
 
