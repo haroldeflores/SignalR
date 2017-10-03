@@ -37,7 +37,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Formatters
             bufferSpan = bufferSpan.Slice(lenNumBytes);
             payload.CopyTo(bufferSpan);
             output.Write(buffer, 0, lenNumBytes + payload.Length);
-
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
