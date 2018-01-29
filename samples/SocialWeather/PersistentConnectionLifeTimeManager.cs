@@ -22,7 +22,7 @@ namespace SocialWeather
         public void OnConnectedAsync(ConnectionContext connection)
         {
             connection.Metadata["groups"] = new HashSet<string>();
-            connection.Metadata["format"] = connection.GetHttpContext().Request.Query["formatType"].ToString();
+            connection.Metadata["format"] = "json";
             _connectionList.Add(connection);
         }
 
