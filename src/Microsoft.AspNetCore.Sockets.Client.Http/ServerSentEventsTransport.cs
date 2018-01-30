@@ -86,7 +86,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             var stream = await response.Content.ReadAsStreamAsync();
             var pipelineReader = StreamPipeConnection.CreateReader(new PipeOptions(_memoryPool), stream);
             var readCancellationRegistration = cancellationToken.Register(
-                reader => ((PipeReader)reader).CancelPendingRead(), pipelineReader);
+                reader => ((IPipeReader)reader).CancelPendingRead(), pipelineReader);
             try
             {
                 while (true)
@@ -122,7 +122,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     }
                     finally
                     {
-                        pipelineReader.AdvanceTo(consumed, examined);
+                        pipelineReader.Advance(consumed, examined);
                     }
                 }
             }
