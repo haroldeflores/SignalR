@@ -1,12 +1,9 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-using System.Buffers;
 using System.IO;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Protocols;
 using Microsoft.AspNetCore.Sockets;
-using Microsoft.AspNetCore.Sockets.Features;
 using Microsoft.Extensions.Logging;
 
 namespace SocialWeather
@@ -35,31 +32,17 @@ namespace SocialWeather
         public async Task ProcessRequests(ConnectionContext connection)
         {
             var formatter = _formatterResolver.GetFormatter<WeatherReport>(
-                (string)connection.Features.Get<IConnectionMetadataFeature>().Metadata["format"]);
+                (string)connection.Metadata["formatType"]);
 
-            while (true)
+            while (await connection.Transport.Reader.WaitToReadAsync())
             {
-                var result = await connection.Transport.Input.ReadAsync();
-                var buffer = result.Buffer;
-                try
+                if (connection.Transport.Reader.TryRead(out var buffer))
                 {
-                    if (!buffer.IsEmpty)
-                    {
-                        var stream = new MemoryStream();
-                        var data = buffer.ToArray();
-                        await stream.WriteAsync(data, 0, data.Length);
-                        stream.Position = 0;
-                        var weatherReport = await formatter.ReadAsync(stream);
-                        await _lifetimeManager.SendToAllAsync(weatherReport);
-                    }
-                    else if (result.IsCompleted)
-                    {
-                        break;
-                    }
-                }
-                finally
-                {
-                    connection.Transport.Input.AdvanceTo(buffer.End);
+                    var stream = new MemoryStream();
+                    await stream.WriteAsync(buffer, 0, buffer.Length);
+                    stream.Position = 0;
+                    var weatherReport = await formatter.ReadAsync(stream);
+                    await _lifetimeManager.SendToAllAsync(weatherReport);
                 }
             }
         }

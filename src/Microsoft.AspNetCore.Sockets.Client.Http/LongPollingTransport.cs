@@ -2,24 +2,25 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Sockets.Client.Http;
+using Microsoft.AspNetCore.Sockets.Client.Internal;
 using Microsoft.AspNetCore.Sockets.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Microsoft.AspNetCore.Sockets.Client
 {
-    public partial class LongPollingTransport : ITransport
+    public class LongPollingTransport : ITransport
     {
         private readonly HttpClient _httpClient;
         private readonly HttpOptions _httpOptions;
         private readonly ILogger _logger;
-        private IDuplexPipe _application;
+        private Channel<byte[], SendMessage> _application;
         private Task _sender;
         private Task _poller;
 
@@ -40,7 +41,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<LongPollingTransport>();
         }
 
-        public Task StartAsync(Uri url, IDuplexPipe application, TransferMode requestedTransferMode, IConnection connection)
+        public Task StartAsync(Uri url, Channel<byte[], SendMessage> application, TransferMode requestedTransferMode, IConnection connection)
         {
             if (requestedTransferMode != TransferMode.Binary && requestedTransferMode != TransferMode.Text)
             {
@@ -52,7 +53,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             _application = application;
             Mode = requestedTransferMode;
 
-            Log.StartTransport(_logger, Mode.Value);
+            _logger.StartTransport(Mode.Value);
 
             // Start sending and polling (ask for binary if the server supports it)
             _poller = Poll(url, _transportCts.Token);
@@ -60,9 +61,8 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
             Running = Task.WhenAll(_sender, _poller).ContinueWith(t =>
             {
-                Log.TransportStopped(_logger, t.Exception?.InnerException);
-                _application.Output.Complete(t.Exception?.InnerException);
-                _application.Input.Complete();
+                _logger.TransportStopped(t.Exception?.InnerException);
+                _application.Writer.TryComplete(t.IsFaulted ? t.Exception.InnerException : null);
                 return t;
             }).Unwrap();
 
@@ -71,7 +71,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
         public async Task StopAsync()
         {
-            Log.TransportStopping(_logger);
+            _logger.TransportStopping();
 
             _transportCts.Cancel();
 
@@ -87,7 +87,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
         private async Task Poll(Uri pollUrl, CancellationToken cancellationToken)
         {
-            Log.StartReceive(_logger);
+            _logger.StartReceive();
             try
             {
                 while (!cancellationToken.IsCancellationRequested)
@@ -113,36 +113,45 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
                     if (response.StatusCode == HttpStatusCode.NoContent || cancellationToken.IsCancellationRequested)
                     {
-                        Log.ClosingConnection(_logger);
+                        _logger.ClosingConnection();
 
                         // Transport closed or polling stopped, we're done
                         break;
                     }
                     else
                     {
-                        Log.ReceivedMessages(_logger);
+                        _logger.ReceivedMessages();
 
-                        var stream = new PipeWriterStream(_application.Output);
-                        await response.Content.CopyToAsync(stream);
-                        await _application.Output.FlushAsync();
+                        // Until Pipeline starts natively supporting BytesReader, this is the easiest way to do this.
+                        var payload = await response.Content.ReadAsByteArrayAsync();
+                        if (payload.Length > 0)
+                        {
+                            while (!_application.Writer.TryWrite(payload))
+                            {
+                                if (cancellationToken.IsCancellationRequested || !await _application.Writer.WaitToWriteAsync(cancellationToken))
+                                {
+                                    return;
+                                }
+                            }
+                        }
                     }
                 }
             }
             catch (OperationCanceledException)
             {
                 // transport is being closed
-                Log.ReceiveCanceled(_logger);
+                _logger.ReceiveCanceled();
             }
             catch (Exception ex)
             {
-                Log.ErrorPolling(_logger, pollUrl, ex);
+                _logger.ErrorPolling(pollUrl, ex);
                 throw;
             }
             finally
             {
                 // Make sure the send loop is terminated
                 _transportCts.Cancel();
-                Log.ReceiveStopped(_logger);
+                _logger.ReceiveStopped();
             }
         }
     }

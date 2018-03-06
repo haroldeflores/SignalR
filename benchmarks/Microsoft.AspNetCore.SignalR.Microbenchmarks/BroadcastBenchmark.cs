@@ -1,13 +1,11 @@
 using System;
-using System.IO.Pipelines;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
-using Microsoft.AspNetCore.SignalR.Internal;
-using Microsoft.AspNetCore.SignalR.Internal.Encoders;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.AspNetCore.Sockets;
+using Microsoft.AspNetCore.Sockets.Internal;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
@@ -20,35 +18,22 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
         [Params(1, 10, 1000)]
         public int Connections;
 
-        [Params("json", "msgpack")]
-        public string Protocol;
-
         [GlobalSetup]
         public void GlobalSetup()
         {
             _hubLifetimeManager = new DefaultHubLifetimeManager<Hub>();
-
-
-            IHubProtocol protocol;
-
-            if (Protocol == "json")
-            {
-                protocol = new JsonHubProtocol();
-            }
-            else
-            {
-                protocol = new MessagePackHubProtocol();
-            }
-
-            var encoder = new PassThroughEncoder();
+            var options = new UnboundedChannelOptions { AllowSynchronousContinuations = true };
 
             for (var i = 0; i < Connections; ++i)
             {
-                var pair = DuplexPipe.CreateConnectionPair(PipeOptions.Default, PipeOptions.Default);
-                var connection = new DefaultConnectionContext(Guid.NewGuid().ToString(), pair.Application, pair.Transport);
-                var hubConnection = new HubConnectionContext(connection, Timeout.InfiniteTimeSpan, NullLoggerFactory.Instance);
-                hubConnection.ProtocolReaderWriter = new HubProtocolReaderWriter(protocol, encoder);
-                _hubLifetimeManager.OnConnectedAsync(hubConnection).Wait();
+                var transportToApplication = Channel.CreateUnbounded<byte[]>(options);
+                var applicationToTransport = Channel.CreateUnbounded<byte[]>(options);
+
+                var application = ChannelConnection.Create<byte[]>(input: applicationToTransport, output: transportToApplication);
+                var transport = ChannelConnection.Create<byte[]>(input: transportToApplication, output: applicationToTransport);
+                var connection = new DefaultConnectionContext(Guid.NewGuid().ToString(), transport, application);
+
+                _hubLifetimeManager.OnConnectedAsync(new HubConnectionContext(connection, Timeout.InfiniteTimeSpan, NullLoggerFactory.Instance)).Wait();
             }
 
             _hubContext = new HubContext<Hub>(_hubLifetimeManager);

@@ -9,7 +9,6 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR.Internal;
-using Microsoft.AspNetCore.SignalR.Internal.Encoders;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.AspNetCore.SignalR.Tests.HubEndpointTestUtils;
 using Microsoft.AspNetCore.Sockets;
@@ -235,13 +234,13 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 await waitForSubscribe.Task.OrTimeout();
 
+                observable.OnNext(1);
+
                 await client.SendHubMessageAsync(new CancelInvocationMessage(invocationId)).OrTimeout();
 
                 await waitForDispose.Task.OrTimeout();
 
-                var message = await client.ReadAsync().OrTimeout();
-
-                Assert.IsType<CompletionMessage>(message);
+                Assert.Equal(1L, ((StreamItemMessage)await client.ReadAsync().OrTimeout()).Item);
 
                 client.Dispose();
 
@@ -258,8 +257,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             using (var client = new TestClient())
             {
                 // TestClient automatically writes negotiate, for this test we want to assume negotiate never gets sent
-                client.Connection.Transport.Input.TryRead(out var item);
-                client.Connection.Transport.Input.AdvanceTo(item.Buffer.End);
+                client.Connection.Transport.Reader.TryRead(out var item);
 
                 var endPointTask = endPoint.OnConnectedAsync(client.Connection);
 
@@ -285,8 +283,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             using (var client = new TestClient())
             {
                 // TestClient automatically writes negotiate, for this test we want to assume negotiate never gets sent
-                client.Connection.Transport.Input.TryRead(out var item);
-                client.Connection.Transport.Input.AdvanceTo(item.Buffer.End);
+                client.Connection.Transport.Reader.TryRead(out var item);
 
                 await endPoint.OnConnectedAsync(client.Connection).OrTimeout();
             }
@@ -449,7 +446,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 var result = (await client.InvokeAsync(methodName).OrTimeout());
 
-                Assert.Equal($"An unexpected error occurred invoking '{methodName}' on the server. InvalidOperationException: BOOM!", result.Error);
+                Assert.Equal("BOOM!", result.Error);
 
                 // kill the connection
                 client.Dispose();
@@ -570,7 +567,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 client.Dispose();
 
                 // Nothing should have been written
-                Assert.False(client.Connection.Application.Input.TryRead(out var buffer));
+                Assert.False(client.Application.Reader.TryRead(out var buffer));
 
                 await endPointTask.OrTimeout();
             }
@@ -1414,43 +1411,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             }
         }
 
-        [Fact]
-        public async Task CanSendToConnectionsWithDifferentProtocols()
-        {
-            var serviceProvider = HubEndPointTestUtils.CreateServiceProvider();
-            var endPoint = serviceProvider.GetService<HubEndPoint<MethodHub>>();
-
-            using (var client1 = new TestClient(protocol: new JsonHubProtocol()))
-            using (var client2 = new TestClient(protocol: new MessagePackHubProtocol(), dataEncoder: new Base64Encoder()))
-            {
-                var endPointLifetime1 = endPoint.OnConnectedAsync(client1.Connection);
-                var endPointLifetime2 = endPoint.OnConnectedAsync(client2.Connection);
-
-                await client1.Connected.OrTimeout();
-                await client2.Connected.OrTimeout();
-
-                var sentMessage = "From Json";
-
-                await client1.SendInvocationAsync(nameof(MethodHub.BroadcastMethod), sentMessage);
-                var message1 = await client1.ReadAsync().OrTimeout();
-                var message2 = await client2.ReadAsync().OrTimeout();
-
-                var completion1 = message1 as InvocationMessage;
-                Assert.NotNull(completion1);
-                Assert.Equal(sentMessage, completion1.Arguments[0]);
-                var completion2 = message2 as InvocationMessage;
-                Assert.NotNull(completion2);
-                // Argument[0] is a 'MsgPackObject' with a string internally, ToString to compare it
-                Assert.Equal(sentMessage, completion2.Arguments[0].ToString());
-
-                client1.Dispose();
-                client2.Dispose();
-
-                await endPointLifetime1.OrTimeout();
-                await endPointLifetime2.OrTimeout();
-            }
-        }
-
         public static IEnumerable<object[]> StreamingMethodAndHubProtocols
         {
             get
@@ -1684,6 +1644,32 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         }
 
         [Fact]
+        public async Task ConnectionClosedIfWritingToTransportFails()
+        {
+            // MessagePack does not support serializing objects or private types (including anonymous types)
+            // and throws. In this test we make sure that this exception closes the connection and bubbles up.
+
+            var serviceProvider = HubEndPointTestUtils.CreateServiceProvider();
+
+            var endPoint = serviceProvider.GetService<HubEndPoint<MethodHub>>();
+
+            using (var client = new TestClient(false, new MessagePackHubProtocol()))
+            {
+                var transportFeature = new Mock<IConnectionTransportFeature>();
+                transportFeature.SetupGet(f => f.TransportCapabilities).Returns(TransferMode.Binary);
+                client.Connection.Features.Set(transportFeature.Object);
+
+                var endPointLifetime = endPoint.OnConnectedAsync(client.Connection);
+
+                await client.Connected.OrThrowIfOtherFails(endPointLifetime).OrTimeout();
+
+                await client.SendInvocationAsync(nameof(MethodHub.SendAnonymousObject)).OrTimeout();
+
+                await Assert.ThrowsAsync<SerializationException>(() => endPointLifetime.OrTimeout());
+            }
+        }
+
+        [Fact]
         public async Task AcceptsPingMessages()
         {
             var serviceProvider = HubEndPointTestUtils.CreateServiceProvider();
@@ -1734,8 +1720,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 await endPointLifetime.OrTimeout();
 
-                client.Connection.Transport.Output.Complete();
-
                 // We shouldn't have any ping messages
                 HubMessage message;
                 var counter = 0;
@@ -1776,15 +1760,13 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 await endPointLifetime.OrTimeout();
 
-                client.Connection.Transport.Output.Complete();
-
                 // We should have all pings
                 HubMessage message;
                 var counter = 0;
                 while ((message = await client.ReadAsync().OrTimeout()) != null)
                 {
                     counter += 1;
-                    Assert.IsType<PingMessage>(message);
+                    Assert.Same(PingMessage.Instance, message);
                 }
                 Assert.InRange(counter, 1, Int32.MaxValue);
             }

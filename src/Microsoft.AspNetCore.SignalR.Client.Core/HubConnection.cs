@@ -9,6 +9,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Channels;
+using Microsoft.AspNetCore.SignalR.Client.Internal;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Encoders;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
@@ -21,7 +22,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Microsoft.AspNetCore.SignalR.Client
 {
-    public partial class HubConnection
+    public class HubConnection
     {
         public static readonly TimeSpan DefaultServerTimeout = TimeSpan.FromSeconds(30); // Server ping rate is 15 sec, this is 2 times that.
 
@@ -95,19 +96,8 @@ namespace Microsoft.AspNetCore.SignalR.Client
         {
             if (_needKeepAlive)
             {
-                Log.ResettingKeepAliveTimer(_logger);
-
-                // If the connection is disposed while this callback is firing, or if the callback is fired after dispose
-                // (which can happen because of some races), this will throw ObjectDisposedException. That's OK, because
-                // we don't need the timer anyway.
-                try
-                {
-                    _timeoutTimer.Change(ServerTimeout, Timeout.InfiniteTimeSpan);
-                }
-                catch (ObjectDisposedException)
-                {
-                    // This is OK!
-                }
+                _logger.ResettingKeepAliveTimer();
+                _timeoutTimer.Change(ServerTimeout, Timeout.InfiniteTimeSpan);
             }
         }
 
@@ -133,12 +123,11 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             _protocolReaderWriter = new HubProtocolReaderWriter(_protocol, GetDataEncoder(requestedTransferMode, actualTransferMode));
 
-            Log.HubProtocol(_logger, _protocol.Name);
+            _logger.HubProtocol(_protocol.Name);
 
             _connectionActive = new CancellationTokenSource();
             using (var memoryStream = new MemoryStream())
             {
-                Log.SendingHubNegotiate(_logger);
                 NegotiationProtocol.WriteMessage(new NegotiationMessage(_protocol.Name), memoryStream);
                 await _connection.SendAsync(memoryStream.ToArray(), _connectionActive.Token);
             }
@@ -168,10 +157,8 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
         private async Task DisposeAsyncCore()
         {
-            await _connection.DisposeAsync();
-
-            // Dispose the timer AFTER shutting down the connection.
             _timeoutTimer.Dispose();
+            await _connection.DisposeAsync();
         }
 
         // TODO: Client return values/tasks?
@@ -253,18 +240,18 @@ namespace Microsoft.AspNetCore.SignalR.Client
         private Task InvokeCore(string methodName, InvocationRequest irq, object[] args)
         {
             ThrowIfConnectionTerminated(irq.InvocationId);
-            Log.PreparingBlockingInvocation(_logger, irq.InvocationId, methodName, irq.ResultType.FullName, args.Length);
+            _logger.PreparingBlockingInvocation(irq.InvocationId, methodName, irq.ResultType.FullName, args.Length);
 
             // Client invocations are always blocking
             var invocationMessage = new InvocationMessage(irq.InvocationId, target: methodName,
                 argumentBindingException: null, arguments: args);
 
-            Log.RegisterInvocation(_logger, invocationMessage.InvocationId);
+            _logger.RegisterInvocation(invocationMessage.InvocationId);
 
             AddInvocation(irq);
 
             // Trace the full invocation
-            Log.IssueInvocation(_logger, invocationMessage.InvocationId, irq.ResultType.FullName, methodName, args);
+            _logger.IssueInvocation(invocationMessage.InvocationId, irq.ResultType.FullName, methodName, args);
 
             // We don't need to wait for this to complete. It will signal back to the invocation request.
             return SendHubMessage(invocationMessage, irq);
@@ -274,18 +261,18 @@ namespace Microsoft.AspNetCore.SignalR.Client
         {
             ThrowIfConnectionTerminated(irq.InvocationId);
 
-            Log.PreparingStreamingInvocation(_logger, irq.InvocationId, methodName, irq.ResultType.FullName, args.Length);
+            _logger.PreparingStreamingInvocation(irq.InvocationId, methodName, irq.ResultType.FullName, args.Length);
 
             var invocationMessage = new StreamInvocationMessage(irq.InvocationId, methodName,
                 argumentBindingException: null, arguments: args);
 
             // I just want an excuse to use 'irq' as a variable name...
-            Log.RegisterInvocation(_logger, invocationMessage.InvocationId);
+            _logger.RegisterInvocation(invocationMessage.InvocationId);
 
             AddInvocation(irq);
 
             // Trace the full invocation
-            Log.IssueInvocation(_logger, invocationMessage.InvocationId, irq.ResultType.FullName, methodName, args);
+            _logger.IssueInvocation(invocationMessage.InvocationId, irq.ResultType.FullName, methodName, args);
 
             // We don't need to wait for this to complete. It will signal back to the invocation request.
             return SendHubMessage(invocationMessage, irq);
@@ -296,14 +283,14 @@ namespace Microsoft.AspNetCore.SignalR.Client
             try
             {
                 var payload = _protocolReaderWriter.WriteMessage(hubMessage);
-                Log.SendInvocation(_logger, hubMessage.InvocationId);
+                _logger.SendInvocation(hubMessage.InvocationId);
 
                 await _connection.SendAsync(payload, irq.CancellationToken);
-                Log.SendInvocationCompleted(_logger, hubMessage.InvocationId);
+                _logger.SendInvocationCompleted(hubMessage.InvocationId);
             }
             catch (Exception ex)
             {
-                Log.SendInvocationFailed(_logger, hubMessage.InvocationId, ex);
+                _logger.SendInvocationFailed(hubMessage.InvocationId, ex);
                 irq.Fail(ex);
                 TryRemoveInvocation(hubMessage.InvocationId, out _);
             }
@@ -326,17 +313,17 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             try
             {
-                Log.PreparingNonBlockingInvocation(_logger, methodName, args.Length);
+                _logger.PreparingNonBlockingInvocation(methodName, args.Length);
 
                 var payload = _protocolReaderWriter.WriteMessage(invocationMessage);
-                Log.SendInvocation(_logger, invocationMessage.InvocationId);
+                _logger.SendInvocation(invocationMessage.InvocationId);
 
                 await _connection.SendAsync(payload, cancellationToken);
-                Log.SendInvocationCompleted(_logger, invocationMessage.InvocationId);
+                _logger.SendInvocationCompleted(invocationMessage.InvocationId);
             }
             catch (Exception ex)
             {
-                Log.SendInvocationFailed(_logger, invocationMessage.InvocationId, ex);
+                _logger.SendInvocationFailed(invocationMessage.InvocationId, ex);
                 throw;
             }
         }
@@ -344,24 +331,22 @@ namespace Microsoft.AspNetCore.SignalR.Client
         private async Task OnDataReceivedAsync(byte[] data)
         {
             ResetTimeoutTimer();
-            Log.ParsingMessages(_logger, data.Length);
             if (_protocolReaderWriter.ReadMessages(data, _binder, out var messages))
             {
-                Log.ReceivingMessages(_logger, messages.Count);
                 foreach (var message in messages)
                 {
                     InvocationRequest irq;
                     switch (message)
                     {
                         case InvocationMessage invocation:
-                            Log.ReceivedInvocation(_logger, invocation.InvocationId, invocation.Target,
+                            _logger.ReceivedInvocation(invocation.InvocationId, invocation.Target,
                                 invocation.ArgumentBindingException != null ? null : invocation.Arguments);
                             await DispatchInvocationAsync(invocation, _connectionActive.Token);
                             break;
                         case CompletionMessage completion:
                             if (!TryRemoveInvocation(completion.InvocationId, out irq))
                             {
-                                Log.DropCompletionMessage(_logger, completion.InvocationId);
+                                _logger.DropCompletionMessage(completion.InvocationId);
                                 return;
                             }
                             DispatchInvocationCompletion(completion, irq);
@@ -371,33 +356,27 @@ namespace Microsoft.AspNetCore.SignalR.Client
                             // Complete the invocation with an error, we don't support streaming (yet)
                             if (!TryGetInvocation(streamItem.InvocationId, out irq))
                             {
-                                Log.DropStreamMessage(_logger, streamItem.InvocationId);
+                                _logger.DropStreamMessage(streamItem.InvocationId);
                                 return;
                             }
                             DispatchInvocationStreamItemAsync(streamItem, irq);
                             break;
                         case PingMessage _:
-                            Log.ReceivedPing(_logger);
                             // Nothing to do on receipt of a ping.
                             break;
                         default:
                             throw new InvalidOperationException($"Unexpected message type: {message.GetType().FullName}");
                     }
                 }
-                Log.ProcessedMessages(_logger, messages.Count);
-            }
-            else
-            {
-                Log.FailedParsing(_logger, data.Length);
             }
         }
 
         private void Shutdown(Exception exception = null)
         {
-            Log.ShutdownConnection(_logger);
+            _logger.ShutdownConnection();
             if (exception != null)
             {
-                Log.ShutdownWithError(_logger, exception);
+                _logger.ShutdownWithError(exception);
             }
 
             lock (_pendingCallsLock)
@@ -409,7 +388,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
                 foreach (var outstandingCall in _pendingCalls.Values)
                 {
-                    Log.RemoveInvocation(_logger, outstandingCall.InvocationId);
+                    _logger.RemoveInvocation(outstandingCall.InvocationId);
                     if (exception != null)
                     {
                         outstandingCall.Fail(exception);
@@ -425,7 +404,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
             }
             catch (Exception ex)
             {
-                Log.ErrorDuringClosedEvent(_logger, ex);
+                _logger.ErrorDuringClosedEvent(ex);
             }
         }
 
@@ -434,11 +413,11 @@ namespace Microsoft.AspNetCore.SignalR.Client
             // Find the handler
             if (!_handlers.TryGetValue(invocation.Target, out var handlers))
             {
-                Log.MissingHandler(_logger, invocation.Target);
+                _logger.MissingHandler(invocation.Target);
                 return;
             }
 
-            // TODO: Optimize this!
+            //TODO: Optimize this!
             // Copying the callbacks to avoid concurrency issues
             InvocationHandler[] copiedHandlers;
             lock (handlers)
@@ -455,7 +434,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 }
                 catch (Exception ex)
                 {
-                    Log.ErrorInvokingClientSideMethod(_logger, invocation.Target, ex);
+                    _logger.ErrorInvokingClientSideMethod(invocation.Target, ex);
                 }
             }
         }
@@ -464,25 +443,25 @@ namespace Microsoft.AspNetCore.SignalR.Client
         // and there's nobody to actually wait for us to finish.
         private async void DispatchInvocationStreamItemAsync(StreamItemMessage streamItem, InvocationRequest irq)
         {
-            Log.ReceivedStreamItem(_logger, streamItem.InvocationId);
+            _logger.ReceivedStreamItem(streamItem.InvocationId);
 
             if (irq.CancellationToken.IsCancellationRequested)
             {
-                Log.CancelingStreamItem(_logger, irq.InvocationId);
+                _logger.CancelingStreamItem(irq.InvocationId);
             }
             else if (!await irq.StreamItem(streamItem.Item))
             {
-                Log.ReceivedStreamItemAfterClose(_logger, irq.InvocationId);
+                _logger.ReceivedStreamItemAfterClose(irq.InvocationId);
             }
         }
 
         private void DispatchInvocationCompletion(CompletionMessage completion, InvocationRequest irq)
         {
-            Log.ReceivedInvocationCompletion(_logger, completion.InvocationId);
+            _logger.ReceivedInvocationCompletion(completion.InvocationId);
 
             if (irq.CancellationToken.IsCancellationRequested)
             {
-                Log.CancelingInvocationCompletion(_logger, irq.InvocationId);
+                _logger.CancelingInvocationCompletion(irq.InvocationId);
             }
             else
             {
@@ -494,7 +473,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
         {
             if (_connectionActive.Token.IsCancellationRequested)
             {
-                Log.InvokeAfterTermination(_logger, invocationId);
+                _logger.InvokeAfterTermination(invocationId);
                 throw new InvalidOperationException("Connection has been terminated.");
             }
         }
@@ -508,7 +487,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 ThrowIfConnectionTerminated(irq.InvocationId);
                 if (_pendingCalls.ContainsKey(irq.InvocationId))
                 {
-                    Log.InvocationAlreadyInUse(_logger, irq.InvocationId);
+                    _logger.InvocationAlreadyInUse(irq.InvocationId);
                     throw new InvalidOperationException($"Invocation ID '{irq.InvocationId}' is already in use.");
                 }
                 else
@@ -577,17 +556,17 @@ namespace Microsoft.AspNetCore.SignalR.Client
             {
                 if (!_connection._pendingCalls.TryGetValue(invocationId, out var irq))
                 {
-                    Log.ReceivedUnexpectedResponse(_connection._logger, invocationId);
+                    _connection._logger.ReceivedUnexpectedResponse(invocationId);
                     return null;
                 }
                 return irq.ResultType;
             }
 
-            public IReadOnlyList<Type> GetParameterTypes(string methodName)
+            public Type[] GetParameterTypes(string methodName)
             {
                 if (!_connection._handlers.TryGetValue(methodName, out var handlers))
                 {
-                    Log.MissingHandler(_connection._logger, methodName);
+                    _connection._logger.MissingHandler(methodName);
                     return Type.EmptyTypes;
                 }
 

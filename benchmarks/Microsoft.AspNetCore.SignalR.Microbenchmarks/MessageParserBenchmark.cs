@@ -23,16 +23,14 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
             var buffer = new byte[MessageLength];
             Random.NextBytes(buffer);
             var output = new MemoryStream();
-            BinaryMessageFormatter.WriteLengthPrefix(buffer.Length, output);
-            output.Write(buffer, 0, buffer.Length);
+            BinaryMessageFormatter.WriteMessage(buffer, output);
 
             _binaryInput = output.ToArray();
 
             buffer = new byte[MessageLength];
             Random.NextBytes(buffer);
             output = new MemoryStream();
-            output.Write(buffer, 0, buffer.Length);
-            TextMessageFormatter.WriteRecordSeparator(output);
+            TextMessageFormatter.WriteMessage(buffer, output);
 
             _textInput = output.ToArray();
         }

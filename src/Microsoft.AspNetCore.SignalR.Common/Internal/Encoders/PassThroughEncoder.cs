@@ -7,11 +7,9 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Encoders
 {
     public class PassThroughEncoder : IDataEncoder
     {
-        public bool TryDecode(ref ReadOnlySpan<byte> buffer, out ReadOnlySpan<byte> data)
+        public ReadOnlySpan<byte> Decode(byte[] payload)
         {
-            data = buffer;
-            buffer = Array.Empty<byte>();
-            return true;
+            return payload;
         }
 
         public byte[] Encode(byte[] payload)

@@ -2,18 +2,16 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO.Pipelines;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Security.Claims;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Protocols;
 using Microsoft.AspNetCore.SignalR.Core;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Encoders;
@@ -36,13 +34,13 @@ namespace Microsoft.AspNetCore.SignalR
         private readonly TaskCompletionSource<object> _abortCompletedTcs = new TaskCompletionSource<object>();
         private readonly long _keepAliveDuration;
 
-        private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1);
-
+        private Task _writingTask = Task.CompletedTask;
         private long _lastSendTimestamp = Stopwatch.GetTimestamp();
-        private byte[] _cachedPingMessage;
+        private byte[] _pingMessage;
 
         public HubConnectionContext(ConnectionContext connectionContext, TimeSpan keepAliveInterval, ILoggerFactory loggerFactory)
         {
+            Output = Channel.CreateUnbounded<HubMessage>();
             _connectionContext = connectionContext;
             _logger = loggerFactory.CreateLogger<HubConnectionContext>();
             ConnectionAbortedToken = _connectionAbortedTokenSource.Token;
@@ -57,13 +55,15 @@ namespace Microsoft.AspNetCore.SignalR
 
         public virtual IFeatureCollection Features => _connectionContext.Features;
 
-        public virtual IDictionary<object, object> Metadata => Features.Get<IConnectionMetadataFeature>().Metadata;
+        public virtual IDictionary<object, object> Metadata => _connectionContext.Metadata;
 
-        public virtual PipeReader Input => _connectionContext.Transport.Input;
+        public virtual HubProtocolReaderWriter ProtocolReaderWriter { get; set; }
+
+        public virtual ChannelReader<byte[]> Input => _connectionContext.Transport.Reader;
 
         public string UserIdentifier { get; private set; }
 
-        internal virtual HubProtocolReaderWriter ProtocolReaderWriter { get; set; }
+        internal virtual Channel<HubMessage> Output { get; set; }
 
         internal ExceptionDispatchInfo AbortException { get; private set; }
 
@@ -78,49 +78,24 @@ namespace Microsoft.AspNetCore.SignalR
 
         public int? LocalPort => Features.Get<IHttpConnectionFeature>()?.LocalPort;
 
-        public virtual async Task WriteAsync(HubMessage message)
+        public async Task WriteAsync(HubInvocationMessage message)
         {
-            await _writeLock.WaitAsync();
-
-            try
+            while (await Output.Writer.WaitToWriteAsync())
             {
-                // This will internally cache the buffer for each unique HubProtocol/DataEncoder combination
-                // So that we don't serialize the HubMessage for every single connection
-                var buffer = message.WriteMessage(ProtocolReaderWriter);
-                _connectionContext.Transport.Output.Write(buffer);
-
-                Interlocked.Exchange(ref _lastSendTimestamp, Stopwatch.GetTimestamp());
-
-                await _connectionContext.Transport.Output.FlushAsync();
-            }
-            finally
-            {
-                _writeLock.Release();
+                if (Output.Writer.TryWrite(message))
+                {
+                    return;
+                }
             }
         }
 
-        private async Task TryWritePingAsync()
+        public async Task DisposeAsync()
         {
-            // Don't wait for the lock, if it returns false that means someone wrote to the connection
-            // and we don't need to send a ping anymore
-            if (!await _writeLock.WaitAsync(0))
-            {
-                return;
-            }
+            // Nothing should be writing to the HubConnectionContext
+            Output.Writer.TryComplete();
 
-            try
-            {
-                Debug.Assert(_cachedPingMessage != null);
-                _connectionContext.Transport.Output.Write(_cachedPingMessage);
-
-                Interlocked.Exchange(ref _lastSendTimestamp, Stopwatch.GetTimestamp());
-
-                await _connectionContext.Transport.Output.FlushAsync();
-            }
-            finally
-            {
-                _writeLock.Release();
-            }
+            // This should unwind once we complete the output
+            await _writingTask;
         }
 
         public virtual void Abort()
@@ -136,6 +111,13 @@ namespace Microsoft.AspNetCore.SignalR
             Task.Factory.StartNew(_abortedCallback, this);
         }
 
+        // Hubs support multiple producers so we set up this loop to copy
+        // data written to the HubConnectionContext's channel to the transport channel
+        internal Task StartAsync()
+        {
+            return _writingTask = StartAsyncCore();
+        }
+
         internal async Task<bool> NegotiateAsync(TimeSpan timeout, IHubProtocolResolver protocolResolver, IUserIdProvider userIdProvider)
         {
             try
@@ -143,68 +125,44 @@ namespace Microsoft.AspNetCore.SignalR
                 using (var cts = new CancellationTokenSource())
                 {
                     cts.CancelAfter(timeout);
-
-                    while (true)
+                    while (await _connectionContext.Transport.Reader.WaitToReadAsync(cts.Token))
                     {
-                        var result = await _connectionContext.Transport.Input.ReadAsync(cts.Token);
-                        var buffer = result.Buffer;
-                        var consumed = buffer.End;
-                        var examined = buffer.End;
-
-                        try
+                        while (_connectionContext.Transport.Reader.TryRead(out var buffer))
                         {
-                            if (!buffer.IsEmpty)
+                            if (NegotiationProtocol.TryParseMessage(buffer, out var negotiationMessage))
                             {
-                                if (NegotiationProtocol.TryParseMessage(buffer, out var negotiationMessage, out consumed, out examined))
-                                {
-                                    var protocol = protocolResolver.GetProtocol(negotiationMessage.Protocol, this);
+                                var protocol = protocolResolver.GetProtocol(negotiationMessage.Protocol, this);
 
-                                    var transportCapabilities = Features.Get<IConnectionTransportFeature>()?.TransportCapabilities
-                                        ?? throw new InvalidOperationException("Unable to read transport capabilities.");
+                                var transportCapabilities = Features.Get<IConnectionTransportFeature>()?.TransportCapabilities
+                                    ?? throw new InvalidOperationException("Unable to read transport capabilities.");
 
-                                    var dataEncoder = (protocol.Type == ProtocolType.Binary && (transportCapabilities & TransferMode.Binary) == 0)
-                                        ? (IDataEncoder)Base64Encoder
-                                        : PassThroughEncoder;
+                                var dataEncoder = (protocol.Type == ProtocolType.Binary && (transportCapabilities & TransferMode.Binary) == 0)
+                                    ? (IDataEncoder)Base64Encoder
+                                    : PassThroughEncoder;
 
-                                    var transferModeFeature = Features.Get<ITransferModeFeature>() ??
-                                        throw new InvalidOperationException("Unable to read transfer mode.");
+                                var transferModeFeature = Features.Get<ITransferModeFeature>() ??
+                                    throw new InvalidOperationException("Unable to read transfer mode.");
 
-                                    transferModeFeature.TransferMode =
-                                        (protocol.Type == ProtocolType.Binary && (transportCapabilities & TransferMode.Binary) != 0)
-                                            ? TransferMode.Binary
-                                            : TransferMode.Text;
+                                transferModeFeature.TransferMode =
+                                    (protocol.Type == ProtocolType.Binary && (transportCapabilities & TransferMode.Binary) != 0)
+                                        ? TransferMode.Binary
+                                        : TransferMode.Text;
 
-                                    ProtocolReaderWriter = new HubProtocolReaderWriter(protocol, dataEncoder);
-                                    _cachedPingMessage = ProtocolReaderWriter.WriteMessage(PingMessage.Instance);
+                                ProtocolReaderWriter = new HubProtocolReaderWriter(protocol, dataEncoder);
 
-                                    Log.UsingHubProtocol(_logger, protocol.Name);
+                                _logger.UsingHubProtocol(protocol.Name);
 
-                                    UserIdentifier = userIdProvider.GetUserId(this);
+                                UserIdentifier = userIdProvider.GetUserId(this);
 
-                                    if (Features.Get<IConnectionInherentKeepAliveFeature>() == null)
-                                    {
-                                        // Only register KeepAlive after protocol negotiated otherwise KeepAliveTick could try to write without having a ProtocolReaderWriter
-                                        Features.Get<IConnectionHeartbeatFeature>()?.OnHeartbeat(state => ((HubConnectionContext)state).KeepAliveTick(), this);
-                                    }
-
-                                    return true;
-                                }
+                                return true;
                             }
-                            else if (result.IsCompleted)
-                            {
-                                break;
-                            }
-                        }
-                        finally
-                        {
-                            _connectionContext.Transport.Input.AdvanceTo(consumed, examined);
                         }
                     }
                 }
             }
             catch (OperationCanceledException)
             {
-                Log.NegotiateCanceled(_logger);
+                _logger.NegotiateCanceled();
             }
 
             return false;
@@ -223,6 +181,39 @@ namespace Microsoft.AspNetCore.SignalR
             return _abortCompletedTcs.Task;
         }
 
+        private async Task StartAsyncCore()
+        {
+            if (Features.Get<IConnectionInherentKeepAliveFeature>() == null)
+            {
+                Debug.Assert(ProtocolReaderWriter != null, "Expected the ProtocolReaderWriter to be set before StartAsync is called");
+                _pingMessage = ProtocolReaderWriter.WriteMessage(PingMessage.Instance);
+                _connectionContext.Features.Get<IConnectionHeartbeatFeature>()?.OnHeartbeat(state => ((HubConnectionContext)state).KeepAliveTick(), this);
+            }
+
+            try
+            {
+                while (await Output.Reader.WaitToReadAsync())
+                {
+                    while (Output.Reader.TryRead(out var hubMessage))
+                    {
+                        var buffer = ProtocolReaderWriter.WriteMessage(hubMessage);
+                        while (await _connectionContext.Transport.Writer.WaitToWriteAsync())
+                        {
+                            if (_connectionContext.Transport.Writer.TryWrite(buffer))
+                            {
+                                Interlocked.Exchange(ref _lastSendTimestamp, Stopwatch.GetTimestamp());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Abort(ex);
+            }
+        }
+
         private void KeepAliveTick()
         {
             // Implements the keep-alive tick behavior
@@ -230,6 +221,7 @@ namespace Microsoft.AspNetCore.SignalR
             // If it is, we send a ping frame, if not, we no-op on this tick. This means that in the worst case, the
             // true "ping rate" of the server could be (_hubOptions.KeepAliveInterval + HubEndPoint.KeepAliveTimerInterval),
             // because if the interval elapses right after the last tick of this timer, it won't be detected until the next tick.
+            Debug.Assert(_pingMessage != null, "Expected the ping message to be prepared before the first heartbeat tick");
 
             if (Stopwatch.GetTimestamp() - Interlocked.Read(ref _lastSendTimestamp) > _keepAliveDuration)
             {
@@ -237,9 +229,17 @@ namespace Microsoft.AspNetCore.SignalR
                 // If the transport channel is full, this will fail, but that's OK because
                 // adding a Ping message when the transport is full is unnecessary since the
                 // transport is still in the process of sending frames.
+                if (_connectionContext.Transport.Writer.TryWrite(_pingMessage))
+                {
+                    _logger.SentPing();
+                }
+                else
+                {
+                    // This isn't necessarily an error, it just indicates that the transport is applying backpressure right now.
+                    _logger.TransportBufferFull();
+                }
 
-                _ = TryWritePingAsync();
-                Log.SentPing(_logger);
+                Interlocked.Exchange(ref _lastSendTimestamp, Stopwatch.GetTimestamp());
             }
         }
 
@@ -260,42 +260,5 @@ namespace Microsoft.AspNetCore.SignalR
                 connection._abortCompletedTcs.TrySetException(ex);
             }
         }
-
-        private static class Log
-        {
-            // Category: HubConnectionContext
-            private static readonly Action<ILogger, string, Exception> _usingHubProtocol =
-                LoggerMessage.Define<string>(LogLevel.Information, new EventId(1, "UsingHubProtocol"), "Using HubProtocol '{protocol}'.");
-
-            private static readonly Action<ILogger, Exception> _negotiateCanceled =
-                LoggerMessage.Define(LogLevel.Debug, new EventId(2, "NegotiateCanceled"), "Negotiate was canceled.");
-
-            private static readonly Action<ILogger, Exception> _sentPing =
-                LoggerMessage.Define(LogLevel.Trace, new EventId(3, "SentPing"), "Sent a ping message to the client.");
-
-            private static readonly Action<ILogger, Exception> _transportBufferFull =
-                LoggerMessage.Define(LogLevel.Debug, new EventId(4, "TransportBufferFull"), "Unable to send Ping message to client, the transport buffer is full.");
-
-            public static void UsingHubProtocol(ILogger logger, string hubProtocol)
-            {
-                _usingHubProtocol(logger, hubProtocol, null);
-            }
-
-            public static void NegotiateCanceled(ILogger logger)
-            {
-                _negotiateCanceled(logger, null);
-            }
-
-            public static void SentPing(ILogger logger)
-            {
-                _sentPing(logger, null);
-            }
-
-            public static void TransportBufferFull(ILogger logger)
-            {
-                _transportBufferFull(logger, null);
-            }
-        }
-
     }
 }

@@ -33,8 +33,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests.Internal.Formatters
             var output = new MemoryStream(); // Use small chunks to test Advance/Enlarge and partial payload writing
             foreach (var message in messages)
             {
-                BinaryMessageFormatter.WriteLengthPrefix(message.Length, output);
-                output.Write(message, 0, message.Length);
+                BinaryMessageFormatter.WriteMessage(message, output);
             }
 
             Assert.Equal(expectedEncoding, output.ToArray());
@@ -78,8 +77,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests.Internal.Formatters
                 output.Seek(offset, SeekOrigin.Begin);
             }
 
-            BinaryMessageFormatter.WriteLengthPrefix(payload.Length, output);
-            output.Write(payload, 0, payload.Length);
+            BinaryMessageFormatter.WriteMessage(payload, output);
 
             Assert.Equal(encoded, output.ToArray().Skip(offset));
         }
@@ -99,8 +97,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests.Internal.Formatters
                 output.Seek(offset, SeekOrigin.Begin);
             }
 
-            BinaryMessageFormatter.WriteLengthPrefix(message.Length, output);
-            output.Write(message, 0, message.Length);
+            BinaryMessageFormatter.WriteMessage(message, output);
 
             Assert.Equal(encoded, output.ToArray().Skip(offset));
         }
@@ -111,8 +108,7 @@ namespace Microsoft.AspNetCore.Sockets.Tests.Internal.Formatters
         {
             using (var ms = new MemoryStream())
             {
-                BinaryMessageFormatter.WriteLengthPrefix(payload.Length, ms);
-                ms.Write(payload, 0, payload.Length);
+                BinaryMessageFormatter.WriteMessage(payload, ms);
                 var buffer = new ReadOnlySpan<byte>(ms.ToArray());
                 Assert.True(BinaryMessageParser.TryParseMessage(ref buffer, out var roundtripped));
                 Assert.Equal(payload, roundtripped.ToArray());

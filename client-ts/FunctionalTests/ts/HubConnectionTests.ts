@@ -1,394 +1,394 @@
 ﻿// Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-import { HubConnection, LogLevel, TransportType } from "@aspnet/signalr";
+import { TransportType, HubConnection, LogLevel } from "@aspnet/signalr";
 
-import { eachTransport, eachTransportAndProtocol } from "./Common";
+import { eachTransportAndProtocol, eachTransport } from "./Common";
 
-const TESTHUBENDPOINT_URL = "/testhub";
+var TESTHUBENDPOINT_URL = '/testhub';
 
-describe("hubConnection", () => {
-    eachTransportAndProtocol((transportType, protocol) => {
-        describe("using " + protocol.name + " over " + TransportType[transportType] + " transport", () => {
-            it("can invoke server method and receive result", (done) => {
-                const message = "你好，世界！";
+describe('hubConnection', function () {
+    eachTransportAndProtocol(function (transportType, protocol) {
+        describe(protocol.name + ' over ' + TransportType[transportType] + ' transport', function () {
+            it('can invoke server method and receive result', function (done) {
+                var message = '你好，世界！';
 
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
-                hubConnection.onclose((error) => {
+                hubConnection.onclose(function (error) {
                     expect(error).toBe(undefined);
                     done();
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.invoke("Echo", message).then((result) => {
+                hubConnection.start().then(function () {
+                    hubConnection.invoke('Echo', message).then(function (result) {
                         expect(result).toBe(message);
-                    }).catch((e) => {
+                    }).catch(function (e) {
                         fail(e);
-                    }).then(() => {
+                    }).then(function () {
                         hubConnection.stop();
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("can invoke server method non-blocking and not receive result", (done) => {
-                const message = "你好，世界！";
+            it('can invoke server method non-blocking and not receive result', function (done) {
+                var message = '你好，世界！';
 
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
-                hubConnection.onclose((error) => {
+                hubConnection.onclose(function (error) {
                     expect(error).toBe(undefined);
                     done();
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.send("Echo", message).catch((e) => {
+                hubConnection.start().then(function () {
+                    hubConnection.send('Echo', message).catch(function (e) {
                         fail(e);
-                    }).then(() => {
+                    }).then(function () {
                         hubConnection.stop();
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("can invoke server method structural object and receive structural result", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('can invoke server method structural object and receive structural result', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.on("CustomObject", (customObject) => {
-                    expect(customObject.Name).toBe("test");
+                hubConnection.on('CustomObject', function (customObject) {
+                    expect(customObject.Name).toBe('test');
                     expect(customObject.Value).toBe(42);
                     hubConnection.stop();
                 });
 
-                hubConnection.onclose((error) => {
+                hubConnection.onclose(function (error) {
                     expect(error).toBe(undefined);
                     done();
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.send("SendCustomObject", { Name: "test", Value: 42 });
-                }).catch((e) => {
+                hubConnection.start().then(function () {
+                    hubConnection.send('SendCustomObject', { Name: 'test', Value: 42 });
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("can stream server method and receive result", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('can stream server method and receive result', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.onclose((error) => {
+                hubConnection.onclose(function (error) {
                     expect(error).toBe(undefined);
                     done();
                 });
 
-                const received = [];
-                hubConnection.start().then(() => {
-                    hubConnection.stream("Stream").subscribe({
-                        complete: function complete() {
-                            expect(received).toEqual(["a", "b", "c"]);
-                            hubConnection.stop();
+                var received = [];
+                hubConnection.start().then(function () {
+                    hubConnection.stream('Stream').subscribe({
+                        next: function next(item) {
+                            received.push(item);
                         },
                         error: function error(err) {
                             fail(err);
                             hubConnection.stop();
                         },
-                        next: function next(item) {
-                            received.push(item);
-                        },
+                        complete: function complete() {
+                            expect(received).toEqual(['a', 'b', 'c']);
+                            hubConnection.stop();
+                        }
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("rethrows an exception from the server when invoking", (done) => {
-                const errorMessage = "An unexpected error occurred invoking 'ThrowException' on the server. InvalidOperationException: An error occurred.";
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('rethrows an exception from the server when invoking', function (done) {
+                var errorMessage = 'An error occurred.';
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.invoke("ThrowException", "An error occurred.").then(() => {
+                hubConnection.start().then(function () {
+                    hubConnection.invoke('ThrowException', errorMessage).then(function () {
                         // exception expected but none thrown
                         fail();
-                    }).catch((e) => {
+                    }).catch(function (e) {
                         expect(e.message).toBe(errorMessage);
-                    }).then(() => {
+                    }).then(function () {
                         return hubConnection.stop();
-                    }).then(() => {
+                    }).then(function () {
                         done();
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("throws an exception when invoking streaming method with invoke", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('throws an exception when invoking streaming method with invoke', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.invoke("EmptyStream").then(() => {
+                hubConnection.start().then(function () {
+                    hubConnection.invoke('EmptyStream').then(function () {
                         // exception expected but none thrown
                         fail();
-                    }).catch((e) => {
-                        expect(e.message).toBe("The client attempted to invoke the streaming 'EmptyStream' method in a non-streaming fashion.");
-                    }).then(() => {
+                    }).catch(function (e) {
+                        expect(e.message).toBe('The client attempted to invoke the streaming \'EmptyStream\' method in a non-streaming fashion.');
+                    }).then(function () {
                         return hubConnection.stop();
-                    }).then(() => {
+                    }).then(function () {
                         done();
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("throws an exception when receiving a streaming result for method called with invoke", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('throws an exception when receiving a streaming result for method called with invoke', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.invoke("Stream").then(() => {
+                hubConnection.start().then(function () {
+                    hubConnection.invoke('Stream').then(function () {
                         // exception expected but none thrown
                         fail();
-                    }).catch((e) => {
-                        expect(e.message).toBe("The client attempted to invoke the streaming 'Stream' method in a non-streaming fashion.");
-                    }).then(() => {
+                    }).catch(function (e) {
+                        expect(e.message).toBe('The client attempted to invoke the streaming \'Stream\' method in a non-streaming fashion.');
+                    }).then(function () {
                         return hubConnection.stop();
-                    }).then(() => {
+                    }).then(function () {
                         done();
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("rethrows an exception from the server when streaming", (done) => {
-                const errorMessage = "An unexpected error occurred invoking 'StreamThrowException' on the server. InvalidOperationException: An error occurred.";
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('rethrows an exception from the server when streaming', function (done) {
+                var errorMessage = 'An error occurred.';
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.stream("StreamThrowException", "An error occurred.").subscribe({
-                        complete: function complete() {
-                            hubConnection.stop();
-                            fail();
-                        },
-                        error: function error(err) {
-                            expect(err.message).toEqual(errorMessage);
-                            hubConnection.stop();
-                            done();
-                        },
+                hubConnection.start().then(function () {
+                    hubConnection.stream('StreamThrowException', errorMessage).subscribe({
                         next: function next(item) {
                             hubConnection.stop();
                             fail();
                         },
+                        error: function error(err) {
+                            expect(err.message).toEqual('An error occurred.');
+                            hubConnection.stop();
+                            done();
+                        },
+                        complete: function complete() {
+                            hubConnection.stop();
+                            fail();
+                        }
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("throws an exception when invoking hub method with stream", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('throws an exception when invoking hub method with stream', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.stream("Echo", "42").subscribe({
-                        complete: function complete() {
-                            hubConnection.stop();
-                            fail();
-                        },
-                        error: function error(err) {
-                            expect(err.message).toEqual("The client attempted to invoke the non-streaming 'Echo' method in a streaming fashion.");
-                            hubConnection.stop();
-                            done();
-                        },
+                hubConnection.start().then(function () {
+                    hubConnection.stream('Echo', '42').subscribe({
                         next: function next(item) {
                             hubConnection.stop();
                             fail();
                         },
+                        error: function error(err) {
+                            expect(err.message).toEqual('The client attempted to invoke the non-streaming \'Echo\' method in a streaming fashion.');
+                            hubConnection.stop();
+                            done();
+                        },
+                        complete: function complete() {
+                            hubConnection.stop();
+                            fail();
+                        }
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
             });
 
-            it("can receive server calls", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('can receive server calls', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                const message = "你好 SignalR！";
+                var message = '你好 SignalR！';
 
                 // client side method names are case insensitive
-                let methodName = "message";
-                const idx = Math.floor(Math.random() * (methodName.length - 1));
+                var methodName = 'message';
+                var idx = Math.floor(Math.random() * (methodName.length - 1));
                 methodName = methodName.substr(0, idx) + methodName[idx].toUpperCase() + methodName.substr(idx + 1);
 
-                hubConnection.on(methodName, (msg) => {
+                hubConnection.on(methodName, function (msg) {
                     expect(msg).toBe(message);
                     done();
                 });
 
                 hubConnection.start()
-                    .then(() => {
-                        return hubConnection.invoke("InvokeWithString", message);
+                    .then(function () {
+                        return hubConnection.invoke('InvokeWithString', message);
                     })
-                    .then(() => {
+                    .then(function () {
                         return hubConnection.stop();
                     })
-                    .catch((e) => {
+                    .catch(function (e) {
                         fail(e);
                         done();
                     });
             });
 
-            it("can receive server calls without rebinding handler when restarted", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('can receive server calls without rebinding handler when restarted', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                const message = "你好 SignalR！";
+                var message = '你好 SignalR！';
 
                 // client side method names are case insensitive
-                let methodName = "message";
-                const idx = Math.floor(Math.random() * (methodName.length - 1));
+                var methodName = 'message';
+                var idx = Math.floor(Math.random() * (methodName.length - 1));
                 methodName = methodName.substr(0, idx) + methodName[idx].toUpperCase() + methodName.substr(idx + 1);
 
                 let closeCount = 0;
                 let invocationCount = 0;
 
-                hubConnection.onclose((e) => {
+                hubConnection.onclose(function (e) {
                     expect(e).toBeUndefined();
                     closeCount += 1;
                     if (closeCount === 1) {
                         // Reconnect
                         hubConnection.start()
-                            .then(() => {
-                                return hubConnection.invoke("InvokeWithString", message);
+                            .then(function () {
+                                return hubConnection.invoke('InvokeWithString', message);
                             })
-                            .then(() => {
+                            .then(function () {
                                 return hubConnection.stop();
                             })
-                            .catch((error) => {
-                                fail(error);
+                            .catch(function (e) {
+                                fail(e);
                                 done();
                             });
                     } else {
                         expect(invocationCount).toBe(2);
                         done();
                     }
-                });
+                })
 
-                hubConnection.on(methodName, (msg) => {
+                hubConnection.on(methodName, function (msg) {
                     expect(msg).toBe(message);
                     invocationCount += 1;
                 });
 
                 hubConnection.start()
-                    .then(() => {
-                        return hubConnection.invoke("InvokeWithString", message);
+                    .then(function () {
+                        return hubConnection.invoke('InvokeWithString', message);
                     })
-                    .then(() => {
+                    .then(function () {
                         return hubConnection.stop();
                     })
-                    .catch((e) => {
+                    .catch(function (e) {
                         fail(e);
                         done();
                     });
             });
 
-            it("closed with error if hub cannot be created", (done) => {
-                const errorRegex = {
-                    LongPolling: "Internal Server Error",
-                    ServerSentEvents: "Error occurred",
-                    WebSockets: "1011|1005", // Message is browser specific (e.g. 'Websocket closed with status code: 1011'), Edge and IE report 1005 even though the server sent 1011
+            it('closed with error if hub cannot be created', function (done) {
+                var errorRegex = {
+                    WebSockets: '1011|1005', // Message is browser specific (e.g. 'Websocket closed with status code: 1011'), Edge and IE report 1005 even though the server sent 1011
+                    LongPolling: 'Internal Server Error',
+                    ServerSentEvents: 'Error occurred'
                 };
 
-                const hubConnection = new HubConnection("http://" + document.location.host + "/uncreatable", {
-                    logger: LogLevel.Trace,
-                    protocol,
+                var hubConnection = new HubConnection('http://' + document.location.host + '/uncreatable', {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
-                hubConnection.onclose((error) => {
+                hubConnection.onclose(function (error) {
                     expect(error.message).toMatch(errorRegex[TransportType[transportType]]);
                     done();
                 });
                 hubConnection.start();
             });
 
-            it("can handle different types", (done) => {
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+            it('can handle different types', function (done) {
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
-                hubConnection.onclose((error) => {
+                hubConnection.onclose(function (error) {
                     expect(error).toBe(undefined);
                     done();
                 });
 
-                const complexObject = {
+                var complexObject = {
+                    String: 'Hello, World!',
+                    IntArray: [0x01, 0x02, 0x03, 0xff],
                     ByteArray: protocol.name === "json"
                         ? "aGVsbG8="
                         : new Uint8Array([0x68, 0x65, 0x6c, 0x6c, 0x6f]),
                     GUID: protocol.name === "json"
                         ? "00010203-0405-0607-0706-050403020100"
-                        : new Uint8Array([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00]),
-                    IntArray: [0x01, 0x02, 0x03, 0xff],
-                    String: "Hello, World!",
+                        : new Uint8Array([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00])
                 };
 
                 hubConnection.start()
-                    .then(() => {
-                        return hubConnection.invoke("EchoComplexObject", complexObject);
+                    .then(function () {
+                        return hubConnection.invoke('EchoComplexObject', complexObject);
                     })
-                    .then((value) => {
+                    .then(function (value) {
                         if (protocol.name === "messagepack") {
                             // msgpack creates a Buffer for byte arrays and jasmine fails to compare a Buffer
                             // and a Uint8Array even though Buffer instances are also Uint8Array instances
@@ -398,7 +398,7 @@ describe("hubConnection", () => {
                             // be extracted. Note that with msgpack5 the original bytes will be encoded with utf8
                             // and needs to be decoded. To not go into utf8 encoding intricacies the test uses values
                             // less than 0x80.
-                            const guidBytes = [];
+                            let guidBytes = [];
                             for (let i = 0; i < value.GUID.length; i++) {
                                 guidBytes.push(value.GUID.charCodeAt(i));
                             }
@@ -406,40 +406,40 @@ describe("hubConnection", () => {
                         }
                         expect(value).toEqual(complexObject);
                     })
-                    .then(() => {
+                    .then(function () {
                         hubConnection.stop();
                     })
-                    .catch((e) => {
+                    .catch(function (e) {
                         fail(e);
                         done();
                     });
             });
 
-            it("can be restarted", (done) => {
-                const message = "你好，世界！";
+            it('can be restarted', function (done) {
+                var message = '你好，世界！';
 
-                const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                    logger: LogLevel.Trace,
-                    protocol,
+                var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                     transport: transportType,
+                    protocol: protocol,
+                    logger: LogLevel.Trace
                 });
 
                 let closeCount = 0;
-                hubConnection.onclose((error) => {
+                hubConnection.onclose(function (error) {
                     expect(error).toBe(undefined);
 
                     // Start and invoke again
                     if (closeCount === 0) {
                         closeCount += 1;
-                        hubConnection.start().then(() => {
-                            hubConnection.invoke("Echo", message).then((result) => {
+                        hubConnection.start().then(function () {
+                            hubConnection.invoke('Echo', message).then(function (result) {
                                 expect(result).toBe(message);
-                            }).catch((e) => {
+                            }).catch(function (e) {
                                 fail(e);
-                            }).then(() => {
-                                hubConnection.stop();
+                            }).then(function () {
+                                hubConnection.stop()
                             });
-                        }).catch((e) => {
+                        }).catch(function (e) {
                             fail(e);
                             done();
                         });
@@ -448,15 +448,15 @@ describe("hubConnection", () => {
                     }
                 });
 
-                hubConnection.start().then(() => {
-                    hubConnection.invoke("Echo", message).then((result) => {
+                hubConnection.start().then(function () {
+                    hubConnection.invoke('Echo', message).then(function (result) {
                         expect(result).toBe(message);
-                    }).catch((e) => {
+                    }).catch(function (e) {
                         fail(e);
-                    }).then(() => {
-                        hubConnection.stop();
+                    }).then(function () {
+                        hubConnection.stop()
                     });
-                }).catch((e) => {
+                }).catch(function (e) {
                     fail(e);
                     done();
                 });
@@ -464,53 +464,53 @@ describe("hubConnection", () => {
         });
     });
 
-    eachTransport((transportType) => {
-        describe("over " + TransportType[transportType] + " transport", () => {
+    eachTransport(function (transportType) {
+        describe(' over ' + TransportType[transportType] + ' transport', function () {
 
-            it("can connect to hub with authorization", async (done) => {
-                const message = "你好，世界！";
+            it('can connect to hub with authorization', async function (done) {
+                var message = '你好，世界！';
 
-                let hubConnection;
-                getJwtToken("http://" + document.location.host + "/generateJwtToken")
-                    .then((jwtToken) => {
-                        hubConnection = new HubConnection("/authorizedhub", {
-                            accessTokenFactory: () => jwtToken,
-                            logger: LogLevel.Trace,
+                var hubConnection;
+                getJwtToken('http://' + document.location.host + '/generateJwtToken')
+                    .then(jwtToken => {
+                        hubConnection = new HubConnection('/authorizedhub', {
                             transport: transportType,
+                            logger: LogLevel.Trace,
+                            accessTokenFactory: () => jwtToken
                         });
-                        hubConnection.onclose((error) => {
+                        hubConnection.onclose(function (error) {
                             expect(error).toBe(undefined);
                             done();
                         });
                         return hubConnection.start();
                     })
                     .then(() => {
-                        return hubConnection.invoke("Echo", message);
+                        return hubConnection.invoke('Echo', message)
                     })
-                    .then((response) => {
+                    .then(response => {
                         expect(response).toEqual(message);
                         done();
                     })
-                    .catch((err) => {
+                    .catch(err => {
                         fail(err);
                         done();
                     });
             });
 
-            if (transportType !== TransportType.LongPolling) {
-                it("terminates if no messages received within timeout interval", (done) => {
-                    const hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
-                        logger: LogLevel.Trace,
-                        timeoutInMilliseconds: 100,
+            if (transportType != TransportType.LongPolling) {
+                it("terminates if no messages received within timeout interval", function (done) {
+                    var hubConnection = new HubConnection(TESTHUBENDPOINT_URL, {
                         transport: transportType,
+                        logger: LogLevel.Trace,
+                        timeoutInMilliseconds: 100
                     });
 
-                    const timeout = setTimeout(200, () => {
+                    var timeout = setTimeout(200, function () {
                         fail("Server timeout did not fire within expected interval");
                     });
 
-                    hubConnection.start().then(() => {
-                        hubConnection.onclose((error) => {
+                    hubConnection.start().then(function () {
+                        hubConnection.onclose(function (error) {
                             clearTimeout(timeout);
                             expect(error).toEqual(new Error("Server timeout elapsed without receiving a message from the server."));
                             done();
@@ -521,24 +521,25 @@ describe("hubConnection", () => {
         });
     });
 
-    function getJwtToken(url): Promise<string> {
+    function getJwtToken(url) : Promise<string> {
         return new Promise((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
+            let xhr = new XMLHttpRequest();
 
-            xhr.open("GET", url, true);
-            xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+            xhr.open('GET', url, true);
+            xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
             xhr.send();
             xhr.onload = () => {
                 if (xhr.status >= 200 && xhr.status < 300) {
                     resolve(xhr.response || xhr.responseText);
-                } else {
+                }
+                else {
                     reject(new Error(xhr.statusText));
                 }
             };
 
             xhr.onerror = () => {
                 reject(new Error(xhr.statusText));
-            };
+            }
         });
     }
 });

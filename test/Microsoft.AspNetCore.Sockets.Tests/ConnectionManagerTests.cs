@@ -81,29 +81,12 @@ namespace Microsoft.AspNetCore.Sockets.Tests
 
             connection.ApplicationTask = Task.Run(async () =>
             {
-                var result = await connection.Transport.Input.ReadAsync();
-
-                try
-                {
-                    Assert.True(result.IsCompleted);
-                }
-                finally
-                {
-                    connection.Transport.Input.AdvanceTo(result.Buffer.End);    
-                }
+                Assert.False(await connection.Transport.Reader.WaitToReadAsync());
             });
 
             connection.TransportTask = Task.Run(async () =>
             {
-                var result = await connection.Application.Input.ReadAsync();
-                try
-                {
-                    Assert.True(result.IsCompleted);
-                }
-                finally
-                {
-                    connection.Application.Input.AdvanceTo(result.Buffer.End);
-                }
+                Assert.False(await connection.Application.Reader.WaitToReadAsync());
             });
 
             connectionManager.CloseConnections();
@@ -205,22 +188,15 @@ namespace Microsoft.AspNetCore.Sockets.Tests
         {
             var appLifetime = new TestApplicationLifetime();
             var connectionManager = CreateConnectionManager(appLifetime);
-            var tcs = new TaskCompletionSource<object>();
 
             appLifetime.Start();
 
             var connection = connectionManager.CreateConnection();
 
-            connection.Application.Output.OnReaderCompleted((error, state) =>
-            {
-                tcs.TrySetResult(null);
-            },
-            null);
-
             appLifetime.StopApplication();
 
             // Connection should be disposed so this should complete immediately
-            await tcs.Task.OrTimeout();
+            Assert.False(await connection.Application.Writer.WaitToWriteAsync().OrTimeout());
         }
 
         private static ConnectionManager CreateConnectionManager(IApplicationLifetime lifetime = null)

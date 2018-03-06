@@ -4,14 +4,16 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Pipelines;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Encoders;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.AspNetCore.Sockets;
+using Microsoft.AspNetCore.Sockets.Internal;
+using Newtonsoft.Json;
 
 namespace Microsoft.AspNetCore.SignalR.Tests
 {
@@ -21,19 +23,25 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         private readonly HubProtocolReaderWriter _protocolReaderWriter;
         private readonly IInvocationBinder _invocationBinder;
         private CancellationTokenSource _cts;
-        private Queue<HubMessage> _messages = new Queue<HubMessage>();
+        private ChannelConnection<byte[]> _transport;
 
         public DefaultConnectionContext Connection { get; }
+        public Channel<byte[]> Application { get; }
         public Task Connected => ((TaskCompletionSource<bool>)Connection.Metadata["ConnectedTask"]).Task;
 
-        public TestClient(bool synchronousCallbacks = false, IHubProtocol protocol = null, IDataEncoder dataEncoder = null, IInvocationBinder invocationBinder = null, bool addClaimId = false)
+        public TestClient(bool synchronousCallbacks = false, IHubProtocol protocol = null, IInvocationBinder invocationBinder = null, bool addClaimId = false)
         {
-            var options = new PipeOptions(readerScheduler: synchronousCallbacks ? PipeScheduler.Inline : null);
-            var pair = DuplexPipe.CreateConnectionPair(options, options);
-            Connection = new DefaultConnectionContext(Guid.NewGuid().ToString(), pair.Transport, pair.Application);
+            var options = new UnboundedChannelOptions { AllowSynchronousContinuations = synchronousCallbacks };
+            var transportToApplication = Channel.CreateUnbounded<byte[]>(options);
+            var applicationToTransport = Channel.CreateUnbounded<byte[]>(options);
+
+            Application = ChannelConnection.Create<byte[]>(input: applicationToTransport, output: transportToApplication);
+            _transport = ChannelConnection.Create<byte[]>(input: transportToApplication, output: applicationToTransport);
+
+            Connection = new DefaultConnectionContext(Guid.NewGuid().ToString(), _transport, Application);
 
             var claimValue = Interlocked.Increment(ref _id).ToString();
-            var claims = new List<Claim> { new Claim(ClaimTypes.Name, claimValue) };
+            var claims = new List<Claim>{ new Claim(ClaimTypes.Name, claimValue) };
             if (addClaimId)
             {
                 claims.Add(new Claim(ClaimTypes.NameIdentifier, claimValue));
@@ -43,8 +51,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             Connection.Metadata["ConnectedTask"] = new TaskCompletionSource<bool>();
 
             protocol = protocol ?? new JsonHubProtocol();
-            dataEncoder = dataEncoder ?? new PassThroughEncoder();
-            _protocolReaderWriter = new HubProtocolReaderWriter(protocol, dataEncoder);
+            _protocolReaderWriter = new HubProtocolReaderWriter(protocol, new PassThroughEncoder());
             _invocationBinder = invocationBinder ?? new DefaultInvocationBinder();
 
             _cts = new CancellationTokenSource();
@@ -52,7 +59,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             using (var memoryStream = new MemoryStream())
             {
                 NegotiationProtocol.WriteMessage(new NegotiationMessage(protocol.Name), memoryStream);
-                Connection.Application.Output.WriteAsync(memoryStream.ToArray());
+                Application.Writer.TryWrite(memoryStream.ToArray());
             }
         }
 
@@ -144,7 +151,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         public async Task<string> SendHubMessageAsync(HubMessage message)
         {
             var payload = _protocolReaderWriter.WriteMessage(message);
-            await Connection.Application.Output.WriteAsync(payload);
+            await Application.Writer.WriteAsync(payload);
             return message is HubInvocationMessage hubMessage ? hubMessage.InvocationId : null;
         }
 
@@ -156,24 +163,9 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 if (message == null)
                 {
-                    var result = await Connection.Application.Input.ReadAsync();
-                    var buffer = result.Buffer;
-
-                    try
+                    if (!await Application.Reader.WaitToReadAsync())
                     {
-                        if (!buffer.IsEmpty)
-                        {
-                            continue;
-                        }
-
-                        if (result.IsCompleted)
-                        {
-                            return null;
-                        }
-                    }
-                    finally
-                    {
-                        Connection.Application.Input.AdvanceTo(buffer.Start);
+                        return null;
                     }
                 }
                 else
@@ -185,45 +177,18 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
         public HubMessage TryRead()
         {
-            if (_messages.Count > 0)
+            if (Application.Reader.TryRead(out var buffer) &&
+                _protocolReaderWriter.ReadMessages(buffer, _invocationBinder, out var messages))
             {
-                return _messages.Dequeue();
+                return messages[0];
             }
-
-            if (!Connection.Application.Input.TryRead(out var result))
-            {
-                return null;
-            }
-
-            var buffer = result.Buffer;
-            var consumed = buffer.End;
-            var examined = consumed;
-
-            try
-            {
-                if (_protocolReaderWriter.ReadMessages(result.Buffer, _invocationBinder, out var messages, out consumed, out examined))
-                {
-                    foreach (var m in messages)
-                    {
-                        _messages.Enqueue(m);
-                    }
-
-                    return _messages.Dequeue();
-                }
-            }
-            finally
-            {
-                Connection.Application.Input.AdvanceTo(consumed, examined);
-            }
-
             return null;
         }
 
         public void Dispose()
         {
             _cts.Cancel();
-
-            Connection.Application.Output.Complete();
+            _transport.Dispose();
         }
 
         private static string GetInvocationId()
@@ -233,7 +198,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
         private class DefaultInvocationBinder : IInvocationBinder
         {
-            public IReadOnlyList<Type> GetParameterTypes(string methodName)
+            public Type[] GetParameterTypes(string methodName)
             {
                 // TODO: Possibly support actual client methods
                 return new[] { typeof(object) };

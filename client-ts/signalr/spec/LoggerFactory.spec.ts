@@ -1,8 +1,8 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-import { ILogger, LogLevel } from "../src/ILogger";
-import { LoggerFactory } from "../src/Loggers";
+import { LoggerFactory } from "../src/Loggers"
+import { ILogger, LogLevel } from "../src/ILogger"
 
 describe("LoggerFactory", () => {
     it("creates ConsoleLogger when no logging specified", () => {
@@ -18,7 +18,7 @@ describe("LoggerFactory", () => {
     });
 
     it("does not create its own logger if the user provides one", () => {
-        const customLogger: ILogger = { log: (logLevel) => {} };
+        let customLogger : ILogger = { log: LogLevel => {} };
         expect(LoggerFactory.createLogger(customLogger)).toBe(customLogger);
     });
 });

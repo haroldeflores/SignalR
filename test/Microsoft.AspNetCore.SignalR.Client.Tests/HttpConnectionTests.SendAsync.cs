@@ -92,18 +92,13 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
             }
 
             [Fact]
-            public async Task ExceptionOnSendAsyncClosesWithError()
+            public async Task CallerReceivesExceptionsFromSendAsync()
             {
                 var testHttpHandler = new TestHttpMessageHandler();
 
-                var longPollTcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var longPollTcs = new TaskCompletionSource<HttpResponseMessage>();
 
-                testHttpHandler.OnLongPoll(cancellationToken =>
-                {
-                    cancellationToken.Register(() => longPollTcs.TrySetResult(null));
-
-                    return longPollTcs.Task;
-                });
+                testHttpHandler.OnLongPoll(cancellationToken => longPollTcs.Task);
 
                 testHttpHandler.OnSocketSend((buf, cancellationToken) =>
                 {
@@ -116,9 +111,10 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                     {
                         await connection.StartAsync().OrTimeout();
 
-                        await connection.SendAsync(new byte[] { 0 }).OrTimeout();
+                        var exception = await Assert.ThrowsAsync<HttpRequestException>(
+                            async () => await connection.SendAsync(new byte[0]).OrTimeout());
 
-                        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => closed.OrTimeout());
+                        longPollTcs.TrySetResult(null);
                     });
             }
         }

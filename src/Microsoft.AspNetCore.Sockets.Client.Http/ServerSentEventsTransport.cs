@@ -2,27 +2,31 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Buffers;
 using System.IO.Pipelines;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Sockets.Client.Http;
+using Microsoft.AspNetCore.Sockets.Client.Internal;
 using Microsoft.AspNetCore.Sockets.Internal.Formatters;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Microsoft.AspNetCore.Sockets.Client
 {
-    public partial class ServerSentEventsTransport : ITransport
+    public class ServerSentEventsTransport : ITransport
     {
+        private static readonly MemoryPool _memoryPool = new MemoryPool();
         private readonly HttpClient _httpClient;
         private readonly HttpOptions _httpOptions;
         private readonly ILogger _logger;
         private readonly CancellationTokenSource _transportCts = new CancellationTokenSource();
         private readonly ServerSentEventsMessageParser _parser = new ServerSentEventsMessageParser();
 
-        private IDuplexPipe _application;
+        private Channel<byte[], SendMessage> _application;
 
         public Task Running { get; private set; } = Task.CompletedTask;
 
@@ -44,7 +48,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<ServerSentEventsTransport>();
         }
 
-        public Task StartAsync(Uri url, IDuplexPipe application, TransferMode requestedTransferMode, IConnection connection)
+        public Task StartAsync(Uri url, Channel<byte[], SendMessage> application, TransferMode requestedTransferMode, IConnection connection)
         {
             if (requestedTransferMode != TransferMode.Binary && requestedTransferMode != TransferMode.Text)
             {
@@ -54,95 +58,92 @@ namespace Microsoft.AspNetCore.Sockets.Client
             _application = application;
             Mode = TransferMode.Text; // Server Sent Events is a text only transport
 
-            Log.StartTransport(_logger, Mode.Value);
+            _logger.StartTransport(Mode.Value);
 
             var sendTask = SendUtils.SendMessages(url, _application, _httpClient, _httpOptions, _transportCts, _logger);
             var receiveTask = OpenConnection(_application, url, _transportCts.Token);
 
             Running = Task.WhenAll(sendTask, receiveTask).ContinueWith(t =>
             {
-                Log.TransportStopped(_logger, t.Exception?.InnerException);
-                _application.Output.Complete(t.Exception?.InnerException);
-                _application.Input.Complete();
+                _logger.TransportStopped(t.Exception?.InnerException);
 
+                _application.Writer.TryComplete(t.IsFaulted ? t.Exception.InnerException : null);
                 return t;
             }).Unwrap();
 
             return Task.CompletedTask;
         }
 
-        private async Task OpenConnection(IDuplexPipe application, Uri url, CancellationToken cancellationToken)
+        private async Task OpenConnection(Channel<byte[], SendMessage> application, Uri url, CancellationToken cancellationToken)
         {
-            Log.StartReceive(_logger);
+            _logger.StartReceive();
 
             var request = new HttpRequestMessage(HttpMethod.Get, url);
             SendUtils.PrepareHttpRequest(request, _httpOptions);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
             var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
-            using (var stream = await response.Content.ReadAsStreamAsync())
+            var stream = await response.Content.ReadAsStreamAsync();
+            var pipelineReader = StreamPipeConnection.CreateReader(new PipeOptions(_memoryPool), stream);
+            var readCancellationRegistration = cancellationToken.Register(
+                reader => ((PipeReader)reader).CancelPendingRead(), pipelineReader);
+            try
             {
-                var pipelineReader = StreamPipeConnection.CreateReader(PipeOptions.Default, stream);
-                var readCancellationRegistration = cancellationToken.Register(
-                    reader => ((PipeReader)reader).CancelPendingRead(), pipelineReader);
-                try
+                while (true)
                 {
-                    while (true)
+                    var result = await pipelineReader.ReadAsync();
+                    var input = result.Buffer;
+                    if (result.IsCancelled || (input.IsEmpty && result.IsCompleted))
                     {
-                        var result = await pipelineReader.ReadAsync();
-                        var input = result.Buffer;
-                        if (result.IsCanceled || (input.IsEmpty && result.IsCompleted))
-                        {
-                            Log.EventStreamEnded(_logger);
-                            break;
-                        }
+                        _logger.EventStreamEnded();
+                        break;
+                    }
 
-                        var consumed = input.Start;
-                        var examined = input.End;
+                    var consumed = input.Start;
+                    var examined = input.End;
 
-                        try
-                        {
-                            Log.ParsingSSE(_logger, input.Length);
-                            var parseResult = _parser.ParseMessage(input, out consumed, out examined, out var buffer);
+                    try
+                    {
+                        var parseResult = _parser.ParseMessage(input, out consumed, out examined, out var buffer);
 
-                            switch (parseResult)
-                            {
-                                case ServerSentEventsMessageParser.ParseResult.Completed:
-                                    Log.MessageToApp(_logger, buffer.Length);
-                                    await _application.Output.WriteAsync(buffer);
-                                    _parser.Reset();
-                                    break;
-                                case ServerSentEventsMessageParser.ParseResult.Incomplete:
-                                    if (result.IsCompleted)
-                                    {
-                                        throw new FormatException("Incomplete message.");
-                                    }
-                                    break;
-                            }
-                        }
-                        finally
+                        switch (parseResult)
                         {
-                            pipelineReader.AdvanceTo(consumed, examined);
+                            case ServerSentEventsMessageParser.ParseResult.Completed:
+                                _application.Writer.TryWrite(buffer);
+                                _parser.Reset();
+                                break;
+                            case ServerSentEventsMessageParser.ParseResult.Incomplete:
+                                if (result.IsCompleted)
+                                {
+                                    throw new FormatException("Incomplete message.");
+                                }
+                                break;
                         }
                     }
+                    finally
+                    {
+                        pipelineReader.AdvanceTo(consumed, examined);
+                    }
                 }
-                catch (OperationCanceledException)
-                {
-                    Log.ReceiveCanceled(_logger);
-                }
-                finally
-                {
-                    readCancellationRegistration.Dispose();
-                    _transportCts.Cancel();
-                    Log.ReceiveStopped(_logger);
-                }
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.ReceiveCanceled();
+            }
+            finally
+            {
+                readCancellationRegistration.Dispose();
+                _transportCts.Cancel();
+                stream.Dispose();
+                _logger.ReceiveStopped();
             }
         }
 
         public async Task StopAsync()
         {
-            Log.TransportStopping(_logger);
+            _logger.TransportStopping();
             _transportCts.Cancel();
+            _application.Writer.TryComplete();
 
             try
             {

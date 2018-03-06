@@ -3,8 +3,9 @@
 
 using System;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
+using System.Threading.Channels;
+using Microsoft.AspNetCore.SignalR.Client.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.Extensions.Logging;
 
@@ -31,7 +32,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
             Logger = logger;
             HubConnection = hubConnection;
 
-            Log.InvocationCreated(Logger, InvocationId);
+            Logger.InvocationCreated(InvocationId);
         }
 
         public static InvocationRequest Invoke(CancellationToken cancellationToken, Type resultType, string invocationId, ILoggerFactory loggerFactory, HubConnection hubConnection, out Task<object> result)
@@ -57,7 +58,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
         public virtual void Dispose()
         {
-            Log.InvocationDisposed(Logger, InvocationId);
+            Logger.InvocationDisposed(InvocationId);
 
             // Just in case it hasn't already been completed
             Cancel();
@@ -78,10 +79,10 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             public override void Complete(CompletionMessage completionMessage)
             {
-                Log.InvocationCompleted(Logger, InvocationId);
+                Logger.InvocationCompleted(InvocationId);
                 if (completionMessage.Result != null)
                 {
-                    Log.ReceivedUnexpectedComplete(Logger, InvocationId);
+                    Logger.ReceivedUnexpectedComplete(InvocationId);
                     _channel.Writer.TryComplete(new InvalidOperationException("Server provided a result in a completion response to a streamed invocation."));
                 }
 
@@ -96,7 +97,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             public override void Fail(Exception exception)
             {
-                Log.InvocationFailed(Logger, InvocationId);
+                Logger.InvocationFailed(InvocationId);
                 _channel.Writer.TryComplete(exception);
             }
 
@@ -114,7 +115,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 }
                 catch (Exception ex)
                 {
-                    Log.ErrorWritingStreamItem(Logger, InvocationId, ex);
+                    Logger.ErrorWritingStreamItem(InvocationId, ex);
                 }
                 return true;
             }
@@ -144,19 +145,19 @@ namespace Microsoft.AspNetCore.SignalR.Client
                     return;
                 }
 
-                Log.InvocationCompleted(Logger, InvocationId);
+                Logger.InvocationCompleted(InvocationId);
                 _completionSource.TrySetResult(completionMessage.Result);
             }
 
             public override void Fail(Exception exception)
             {
-                Log.InvocationFailed(Logger, InvocationId);
+                Logger.InvocationFailed(InvocationId);
                 _completionSource.TrySetException(exception);
             }
 
             public override ValueTask<bool> StreamItem(object item)
             {
-                Log.StreamItemOnNonStreamInvocation(Logger, InvocationId);
+                Logger.StreamItemOnNonStreamInvocation(InvocationId);
                 _completionSource.TrySetException(new InvalidOperationException($"Streaming hub methods must be invoked with the '{nameof(HubConnection)}.{nameof(HubConnection.StreamAsync)}' method."));
 
                 // We "delivered" the stream item successfully as far as the caller cares
@@ -166,68 +167,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
             protected override void Cancel()
             {
                 _completionSource.TrySetCanceled();
-            }
-        }
-
-        private static class Log
-        {
-            // Category: Streaming and NonStreaming
-            private static readonly Action<ILogger, string, Exception> _invocationCreated =
-                LoggerMessage.Define<string>(LogLevel.Trace, new EventId(1, "InvocationCreated"), "Invocation {invocationId} created.");
-
-            private static readonly Action<ILogger, string, Exception> _invocationDisposed =
-                LoggerMessage.Define<string>(LogLevel.Trace, new EventId(2, "InvocationDisposed"), "Invocation {invocationId} disposed.");
-
-            private static readonly Action<ILogger, string, Exception> _invocationCompleted =
-                LoggerMessage.Define<string>(LogLevel.Trace, new EventId(3, "InvocationCompleted"), "Invocation {invocationId} marked as completed.");
-
-            private static readonly Action<ILogger, string, Exception> _invocationFailed =
-                LoggerMessage.Define<string>(LogLevel.Trace, new EventId(4, "InvocationFailed"), "Invocation {invocationId} marked as failed.");
-
-            // Category: Streaming
-            private static readonly Action<ILogger, string, Exception> _errorWritingStreamItem =
-                LoggerMessage.Define<string>(LogLevel.Error, new EventId(5, "ErrorWritingStreamItem"), "Invocation {invocationId} caused an error trying to write a stream item.");
-
-            private static readonly Action<ILogger, string, Exception> _receivedUnexpectedComplete =
-                LoggerMessage.Define<string>(LogLevel.Error, new EventId(6, "ReceivedUnexpectedComplete"), "Invocation {invocationId} received a completion result, but was invoked as a streaming invocation.");
-
-            // Category: NonStreaming
-            private static readonly Action<ILogger, string, Exception> _streamItemOnNonStreamInvocation =
-                LoggerMessage.Define<string>(LogLevel.Error, new EventId(5, "StreamItemOnNonStreamInvocation"), "Invocation {invocationId} received stream item but was invoked as a non-streamed invocation.");
-
-            public static void InvocationCreated(ILogger logger, string invocationId)
-            {
-                _invocationCreated(logger, invocationId, null);
-            }
-
-            public static void InvocationDisposed(ILogger logger, string invocationId)
-            {
-                _invocationDisposed(logger, invocationId, null);
-            }
-
-            public static void InvocationCompleted(ILogger logger, string invocationId)
-            {
-                _invocationCompleted(logger, invocationId, null);
-            }
-
-            public static void InvocationFailed(ILogger logger, string invocationId)
-            {
-                _invocationFailed(logger, invocationId, null);
-            }
-
-            public static void ErrorWritingStreamItem(ILogger logger, string invocationId, Exception exception)
-            {
-                _errorWritingStreamItem(logger, invocationId, exception);
-            }
-
-            public static void ReceivedUnexpectedComplete(ILogger logger, string invocationId)
-            {
-                _receivedUnexpectedComplete(logger, invocationId, null);
-            }
-
-            public static void StreamItemOnNonStreamInvocation(ILogger logger, string invocationId)
-            {
-                _streamItemOnNonStreamInvocation(logger, invocationId, null);
             }
         }
     }

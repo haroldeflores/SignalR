@@ -35,8 +35,10 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
             SerializationContext = options.Value.SerializationContext;
         }
 
-        public bool TryParseMessages(ReadOnlySpan<byte> input, IInvocationBinder binder, IList<HubMessage> messages)
+        public bool TryParseMessages(ReadOnlySpan<byte> input, IInvocationBinder binder, out IList<HubMessage> messages)
         {
+            messages = new List<HubMessage>();
+
             while (BinaryMessageParser.TryParseMessage(ref input, out var payload))
             {
                 using (var memoryStream = new MemoryStream(payload.ToArray()))
@@ -53,7 +55,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
             using (var unpacker = Unpacker.Create(input))
             {
                 _ = ReadArrayLength(unpacker, "elementCount");
-
                 var messageType = ReadInt32(unpacker, "messageType");
 
                 switch (messageType)
@@ -78,7 +79,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
 
         private static InvocationMessage CreateInvocationMessage(Unpacker unpacker, IInvocationBinder binder)
         {
-            var headers = ReadHeaders(unpacker);
             var invocationId = ReadInvocationId(unpacker);
 
             // For MsgPack, we represent an empty invocation ID as an empty string,
@@ -94,44 +94,66 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
             try
             {
                 var arguments = BindArguments(unpacker, parameterTypes);
-                return ApplyHeaders(headers, new InvocationMessage(invocationId, target, argumentBindingException: null, arguments: arguments));
+                return new InvocationMessage(invocationId, target, argumentBindingException: null, arguments: arguments);
             }
             catch (Exception ex)
             {
-                return ApplyHeaders(headers, new InvocationMessage(invocationId, target, ExceptionDispatchInfo.Capture(ex)));
+                return new InvocationMessage(invocationId, target, ExceptionDispatchInfo.Capture(ex));
             }
         }
 
         private static StreamInvocationMessage CreateStreamInvocationMessage(Unpacker unpacker, IInvocationBinder binder)
         {
-            var headers = ReadHeaders(unpacker);
             var invocationId = ReadInvocationId(unpacker);
             var target = ReadString(unpacker, "target");
             var parameterTypes = binder.GetParameterTypes(target);
-
             try
             {
                 var arguments = BindArguments(unpacker, parameterTypes);
-                return ApplyHeaders(headers, new StreamInvocationMessage(invocationId, target, argumentBindingException: null, arguments: arguments));
+                return new StreamInvocationMessage(invocationId, target, argumentBindingException: null, arguments: arguments);
             }
             catch (Exception ex)
             {
-                return ApplyHeaders(headers, new StreamInvocationMessage(invocationId, target, ExceptionDispatchInfo.Capture(ex)));
+                return new StreamInvocationMessage(invocationId, target, ExceptionDispatchInfo.Capture(ex));
+            }
+        }
+
+        private static object[] BindArguments(Unpacker unpacker, Type[] parameterTypes)
+        {
+            var argumentCount = ReadArrayLength(unpacker, "arguments");
+
+            if (parameterTypes.Length != argumentCount)
+            {
+                throw new FormatException(
+                    $"Invocation provides {argumentCount} argument(s) but target expects {parameterTypes.Length}.");
+            }
+
+            try
+            {
+                var arguments = new object[argumentCount];
+                for (var i = 0; i < argumentCount; i++)
+                {
+                    arguments[i] = DeserializeObject(unpacker, parameterTypes[i], "argument");
+                }
+
+                return arguments;
+            }
+            catch (Exception ex)
+            {
+                throw new FormatException("Error binding arguments. Make sure that the types of the provided values match the types of the hub method being invoked.", ex);
             }
         }
 
         private static StreamItemMessage CreateStreamItemMessage(Unpacker unpacker, IInvocationBinder binder)
         {
-            var headers = ReadHeaders(unpacker);
             var invocationId = ReadInvocationId(unpacker);
             var itemType = binder.GetReturnType(invocationId);
             var value = DeserializeObject(unpacker, itemType, "item");
-            return ApplyHeaders(headers, new StreamItemMessage(invocationId, value));
+            return new StreamItemMessage(invocationId, value);
         }
 
         private static CompletionMessage CreateCompletionMessage(Unpacker unpacker, IInvocationBinder binder)
         {
-            var headers = ReadHeaders(unpacker);
             var invocationId = ReadInvocationId(unpacker);
             var resultKind = ReadInt32(unpacker, "resultKind");
 
@@ -156,95 +178,21 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
                     throw new FormatException("Invalid invocation result kind.");
             }
 
-            return ApplyHeaders(headers, new CompletionMessage(invocationId, error, result, hasResult));
+            return new CompletionMessage(invocationId, error, result, hasResult);
         }
 
         private static CancelInvocationMessage CreateCancelInvocationMessage(Unpacker unpacker)
         {
-            var headers = ReadHeaders(unpacker);
             var invocationId = ReadInvocationId(unpacker);
-            return ApplyHeaders(headers, new CancelInvocationMessage(invocationId));
-        }
-
-        private static Dictionary<string, string> ReadHeaders(Unpacker unpacker)
-        {
-            var headerCount = ReadMapLength(unpacker, "headers");
-            if (headerCount > 0)
-            {
-                // If headerCount is larger than int.MaxValue, things are going to go horribly wrong anyway :)
-                var headers = new Dictionary<string, string>((int)headerCount);
-
-                for (var i = 0; i < headerCount; i++)
-                {
-                    var key = ReadString(unpacker, $"headers[{i}].Key");
-                    var value = ReadString(unpacker, $"headers[{i}].Value");
-                    headers[key] = value;
-                }
-                return headers;
-            }
-            else
-            {
-                return null;
-            }
-        }
-
-        private static object[] BindArguments(Unpacker unpacker, IReadOnlyList<Type> parameterTypes)
-        {
-            var argumentCount = ReadArrayLength(unpacker, "arguments");
-
-            if (parameterTypes.Count != argumentCount)
-            {
-                throw new FormatException(
-                    $"Invocation provides {argumentCount} argument(s) but target expects {parameterTypes.Count}.");
-            }
-
-            try
-            {
-                var arguments = new object[argumentCount];
-                for (var i = 0; i < argumentCount; i++)
-                {
-                    arguments[i] = DeserializeObject(unpacker, parameterTypes[i], "argument");
-                }
-
-                return arguments;
-            }
-            catch (Exception ex)
-            {
-                throw new FormatException("Error binding arguments. Make sure that the types of the provided values match the types of the hub method being invoked.", ex);
-            }
-        }
-
-        private static T ApplyHeaders<T>(IDictionary<string, string> source, T destination) where T: HubInvocationMessage
-        {
-            if(source != null && source.Count > 0)
-            {
-                foreach(var header in source)
-                {
-                    destination.Headers[header.Key] = header.Value;
-                }
-            }
-
-            return destination;
+            return new CancelInvocationMessage(invocationId);
         }
 
         public void WriteMessage(HubMessage message, Stream output)
         {
-            // We're writing data into the memoryStream so that we can get the length prefix
             using (var memoryStream = new MemoryStream())
             {
                 WriteMessageCore(message, memoryStream);
-                if (memoryStream.TryGetBuffer(out var buffer))
-                {
-                    // Write the buffer directly
-                    BinaryMessageFormatter.WriteLengthPrefix(buffer.Count, output);
-                    output.Write(buffer.Array, buffer.Offset, buffer.Count);
-                }
-                else
-                {
-                    BinaryMessageFormatter.WriteLengthPrefix(memoryStream.Length, output);
-                    memoryStream.Position = 0;
-                    memoryStream.CopyTo(output);
-                }
+                BinaryMessageFormatter.WriteMessage(new ReadOnlySpan<byte>(memoryStream.ToArray()), output);
             }
         }
 
@@ -278,97 +226,73 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
             }
         }
 
-        private void WriteInvocationMessage(InvocationMessage message, Packer packer)
+        private void WriteInvocationMessage(InvocationMessage invocationMessage, Packer packer)
         {
-            packer.PackArrayHeader(5);
+            packer.PackArrayHeader(4);
             packer.Pack(HubProtocolConstants.InvocationMessageType);
-            PackHeaders(packer, message.Headers);
-            if (string.IsNullOrEmpty(message.InvocationId))
+            if (string.IsNullOrEmpty(invocationMessage.InvocationId))
             {
                 packer.PackNull();
             }
             else
             {
-                packer.PackString(message.InvocationId);
+                packer.PackString(invocationMessage.InvocationId);
             }
-            packer.PackString(message.Target);
-            packer.PackObject(message.Arguments, SerializationContext);
+            packer.PackString(invocationMessage.Target);
+            packer.PackObject(invocationMessage.Arguments, SerializationContext);
         }
 
-        private void WriteStreamInvocationMessage(StreamInvocationMessage message, Packer packer)
-        {
-            packer.PackArrayHeader(5);
-            packer.Pack(HubProtocolConstants.StreamInvocationMessageType);
-            PackHeaders(packer, message.Headers);
-            packer.PackString(message.InvocationId);
-            packer.PackString(message.Target);
-            packer.PackObject(message.Arguments, SerializationContext);
-        }
-
-        private void WriteStreamingItemMessage(StreamItemMessage message, Packer packer)
+        private void WriteStreamInvocationMessage(StreamInvocationMessage streamInvocationMessage, Packer packer)
         {
             packer.PackArrayHeader(4);
-            packer.Pack(HubProtocolConstants.StreamItemMessageType);
-            PackHeaders(packer, message.Headers);
-            packer.PackString(message.InvocationId);
-            packer.PackObject(message.Item, SerializationContext);
+            packer.Pack(HubProtocolConstants.StreamInvocationMessageType);
+            packer.PackString(streamInvocationMessage.InvocationId);
+            packer.PackString(streamInvocationMessage.Target);
+            packer.PackObject(streamInvocationMessage.Arguments, SerializationContext);
         }
 
-        private void WriteCompletionMessage(CompletionMessage message, Packer packer)
+        private void WriteStreamingItemMessage(StreamItemMessage streamItemMessage, Packer packer)
+        {
+            packer.PackArrayHeader(3);
+            packer.Pack(HubProtocolConstants.StreamItemMessageType);
+            packer.PackString(streamItemMessage.InvocationId);
+            packer.PackObject(streamItemMessage.Item, SerializationContext);
+        }
+
+        private void WriteCompletionMessage(CompletionMessage completionMessage, Packer packer)
         {
             var resultKind =
-                message.Error != null ? ErrorResult :
-                message.HasResult ? NonVoidResult :
+                completionMessage.Error != null ? ErrorResult :
+                completionMessage.HasResult ? NonVoidResult :
                 VoidResult;
 
-            packer.PackArrayHeader(4 + (resultKind != VoidResult ? 1 : 0));
+            packer.PackArrayHeader(3 + (resultKind != VoidResult ? 1 : 0));
+
             packer.Pack(HubProtocolConstants.CompletionMessageType);
-            PackHeaders(packer, message.Headers);
-            packer.PackString(message.InvocationId);
+            packer.PackString(completionMessage.InvocationId);
             packer.Pack(resultKind);
             switch (resultKind)
             {
                 case ErrorResult:
-                    packer.PackString(message.Error);
+                    packer.PackString(completionMessage.Error);
                     break;
                 case NonVoidResult:
-                    packer.PackObject(message.Result, SerializationContext);
+                    packer.PackObject(completionMessage.Result, SerializationContext);
                     break;
             }
         }
 
-        private void WriteCancelInvocationMessage(CancelInvocationMessage message, Packer packer)
+        private void WriteCancelInvocationMessage(CancelInvocationMessage cancelInvocationMessage, Packer packer)
         {
-            packer.PackArrayHeader(3);
+            packer.PackArrayHeader(2);
             packer.Pack(HubProtocolConstants.CancelInvocationMessageType);
-            PackHeaders(packer, message.Headers);
-            packer.PackString(message.InvocationId);
+            packer.PackString(cancelInvocationMessage.InvocationId);
         }
 
         private void WritePingMessage(PingMessage pingMessage, Packer packer)
         {
             packer.PackArrayHeader(1);
             packer.Pack(HubProtocolConstants.PingMessageType);
-        }
-
-        private void PackHeaders(Packer packer, IDictionary<string, string> headers)
-        {
-            if (headers != null)
-            {
-                packer.PackMapHeader(headers.Count);
-                if (headers.Count > 0)
-                {
-                    foreach (var header in headers)
-                    {
-                        packer.PackString(header.Key);
-                        packer.PackString(header.Value);
-                    }
-                }
-            }
-            else
-            {
-                packer.PackMapHeader(0);
-            }
         }
 
         private static string ReadInvocationId(Unpacker unpacker)
@@ -437,24 +361,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
             throw new FormatException($"Reading '{field}' as Boolean failed.", msgPackException);
         }
 
-        private static long ReadMapLength(Unpacker unpacker, string field)
-        {
-            Exception msgPackException = null;
-            try
-            {
-                if (unpacker.ReadMapLength(out var value))
-                {
-                    return value;
-                }
-            }
-            catch (Exception e)
-            {
-                msgPackException = e;
-            }
-
-            throw new FormatException($"Reading map length for '{field}' failed.", msgPackException);
-        }
-
         private static long ReadArrayLength(Unpacker unpacker, string field)
         {
             Exception msgPackException = null;
@@ -496,7 +402,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
         {
             // serializes objects (here: arguments and results) as maps so that property names are preserved
             var serializationContext = new SerializationContext { SerializationMethod = SerializationMethod.Map };
-
             // allows for serializing objects that cannot be deserialized due to the lack of the default ctor etc.
             serializationContext.CompatibilityOptions.AllowAsymmetricSerializer = true;
             return serializationContext;

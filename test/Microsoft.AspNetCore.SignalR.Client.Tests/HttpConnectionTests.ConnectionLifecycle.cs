@@ -214,14 +214,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                     var httpHandler = new TestHttpMessageHandler();
 
                     var longPollResult = new TaskCompletionSource<HttpResponseMessage>();
-                    httpHandler.OnLongPoll(cancellationToken => 
-                    { 
-                        cancellationToken.Register(() => 
-                        {
-                            longPollResult.TrySetResult(ResponseUtils.CreateResponse(HttpStatusCode.NoContent));
-                        });
-                        return longPollResult.Task;
-                    });
+                    httpHandler.OnLongPoll(cancellationToken => longPollResult.Task.OrTimeout());
 
                     httpHandler.OnSocketSend((data, _) =>
                     {
@@ -234,7 +227,9 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                         async (connection, closed) =>
                     {
                         await connection.StartAsync().OrTimeout();
-                        await connection.SendAsync(new byte[] { 0x42 }).OrTimeout();
+                        await Assert.ThrowsAsync<HttpRequestException>(() => connection.SendAsync(new byte[] { 0x42 }).OrTimeout());
+
+                        longPollResult.TrySetResult(ResponseUtils.CreateResponse(HttpStatusCode.NoContent));
 
                         // Wait for the connection to close, because the send failed.
                         await Assert.ThrowsAsync<HttpRequestException>(() => closed.OrTimeout());
@@ -323,7 +318,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                 async (connection, closed) =>
                 {
                     await connection.StartAsync().OrTimeout();
-                    testTransport.Application.Output.Complete(expected);
+                    testTransport.Application.Writer.TryComplete(expected);
                     var actual = await Assert.ThrowsAsync<Exception>(() => closed.OrTimeout());
                     Assert.Same(expected, actual);
 

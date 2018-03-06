@@ -2,14 +2,12 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Buffers;
 using System.Collections.Generic;
-using System.IO.Pipelines;
 using System.Security.Claims;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Protocols;
 using Microsoft.AspNetCore.Sockets.Features;
 using Microsoft.Extensions.Internal;
 
@@ -30,7 +28,7 @@ namespace Microsoft.AspNetCore.Sockets
         private TaskCompletionSource<object> _disposeTcs = new TaskCompletionSource<object>();
         internal ValueStopwatch ConnectionTimer { get; set; }
 
-        public DefaultConnectionContext(string id, IDuplexPipe transport, IDuplexPipe application)
+        public DefaultConnectionContext(string id, Channel<byte[]> transport, Channel<byte[]> application)
         {
             Transport = transport;
             Application = application;
@@ -65,11 +63,11 @@ namespace Microsoft.AspNetCore.Sockets
 
         public ClaimsPrincipal User { get; set; }
 
-        public IDictionary<object, object> Metadata { get; set; } = new ConnectionMetadata();
+        public override IDictionary<object, object> Metadata { get; set; } = new ConnectionMetadata();
 
-        public IDuplexPipe Application { get; }
+        public Channel<byte[]> Application { get; }
 
-        public override IDuplexPipe Transport { get; set; }
+        public override Channel<byte[]> Transport { get; set; }
 
         public TransferMode TransportCapabilities { get; set; }
 
@@ -113,21 +111,21 @@ namespace Microsoft.AspNetCore.Sockets
                     // If the application task is faulted, propagate the error to the transport
                     if (ApplicationTask?.IsFaulted == true)
                     {
-                        Transport.Output.Complete(ApplicationTask.Exception.InnerException);
+                        Transport.Writer.TryComplete(ApplicationTask.Exception.InnerException);
                     }
                     else
                     {
-                        Transport.Output.Complete();
+                        Transport.Writer.TryComplete();
                     }
 
                     // If the transport task is faulted, propagate the error to the application
                     if (TransportTask?.IsFaulted == true)
                     {
-                        Application.Output.Complete(TransportTask.Exception.InnerException);
+                        Application.Writer.TryComplete(TransportTask.Exception.InnerException);
                     }
                     else
                     {
-                        Application.Output.Complete();
+                        Application.Writer.TryComplete();
                     }
 
                     var applicationTask = ApplicationTask ?? Task.CompletedTask;
@@ -141,18 +139,7 @@ namespace Microsoft.AspNetCore.Sockets
                 Lock.Release();
             }
 
-            try
-            {
-                await disposeTask;
-            }
-            finally
-            {
-                // REVIEW: Should we move this to the read loops?
-
-                // Complete the reading side of the pipes
-                Application.Input.Complete();
-                Transport.Input.Complete();
-            }
+            await disposeTask;
         }
 
         private async Task WaitOnTasks(Task applicationTask, Task transportTask)

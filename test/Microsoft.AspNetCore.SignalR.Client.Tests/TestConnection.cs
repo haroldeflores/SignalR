@@ -40,7 +40,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         private bool _closed;
         private object _closedLock = new object();
 
-        public List<ReceiveCallback> Callbacks { get; } = new List<ReceiveCallback>();
+        private readonly List<ReceiveCallback> _callbacks = new List<ReceiveCallback>();
 
         public IFeatureCollection Features { get; } = new FeatureCollection();
 
@@ -115,8 +115,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         private byte[] FormatMessageToArray(byte[] message)
         {
             var output = new MemoryStream();
-            output.Write(message, 0, message.Length);
-            TextMessageFormatter.WriteRecordSeparator(output);
+            TextMessageFormatter.WriteMessage(message, output);
             return output.ToArray();
         }
 
@@ -131,9 +130,9 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                         while (_receivedMessages.Reader.TryRead(out var message))
                         {
                             ReceiveCallback[] callbackCopies;
-                            lock (Callbacks)
+                            lock (_callbacks)
                             {
-                                callbackCopies = Callbacks.ToArray();
+                                callbackCopies = _callbacks.ToArray();
                             }
 
                             foreach (var callback in callbackCopies)
@@ -171,14 +170,14 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         public IDisposable OnReceived(Func<byte[], object, Task> callback, object state)
         {
             var receiveCallBack = new ReceiveCallback(callback, state);
-            lock (Callbacks)
+            lock (_callbacks)
             {
-                Callbacks.Add(receiveCallBack);
+                _callbacks.Add(receiveCallBack);
             }
-            return new Subscription(receiveCallBack, Callbacks);
+            return new Subscription(receiveCallBack, _callbacks);
         }
 
-        public class ReceiveCallback
+        private class ReceiveCallback
         {
             private readonly Func<byte[], object, Task> _callback;
             private readonly object _state;

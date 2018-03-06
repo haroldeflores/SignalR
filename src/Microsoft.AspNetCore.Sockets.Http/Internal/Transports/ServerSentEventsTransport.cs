@@ -3,9 +3,9 @@
 
 using System;
 using System.IO;
-using System.IO.Pipelines;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Sockets.Internal.Formatters;
@@ -15,11 +15,11 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Transports
 {
     public class ServerSentEventsTransport : IHttpTransport
     {
-        private readonly PipeReader _application;
+        private readonly ChannelReader<byte[]> _application;
         private readonly string _connectionId;
         private readonly ILogger _logger;
 
-        public ServerSentEventsTransport(PipeReader application, string connectionId, ILoggerFactory loggerFactory)
+        public ServerSentEventsTransport(ChannelReader<byte[]> application, string connectionId, ILoggerFactory loggerFactory)
         {
             _application = application;
             _connectionId = connectionId;
@@ -44,44 +44,25 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Transports
 
             try
             {
-                while (true)
+                while (await _application.WaitToReadAsync(token))
                 {
-                    var result = await _application.ReadAsync(token);
-                    var buffer = result.Buffer;
-
-                    try
+                    var ms = new MemoryStream();
+                    while (_application.TryRead(out var buffer))
                     {
-                        if (!buffer.IsEmpty)
-                        {
-                            Log.SSEWritingMessage(_logger, buffer.Length);
+                        _logger.SSEWritingMessage(buffer.Length);
 
-                            await ServerSentEventsMessageFormatter.WriteMessageAsync(buffer, context.Response.Body);
-                        }
-                        else if (result.IsCompleted)
-                        {
-                            break;
-                        }
+                        ServerSentEventsMessageFormatter.WriteMessage(buffer, ms);
                     }
-                    finally
-                    {
-                        _application.AdvanceTo(buffer.End);
-                    }
+
+                    ms.Seek(0, SeekOrigin.Begin);
+                    await ms.CopyToAsync(context.Response.Body);
                 }
+
+                await _application.Completion;
             }
             catch (OperationCanceledException)
             {
                 // Closed connection
-            }
-        }
-
-        private static class Log
-        {
-            private static readonly Action<ILogger, long, Exception> _sseWritingMessage =
-                LoggerMessage.Define<long>(LogLevel.Trace, new EventId(1, "SSEWritingMessage"), "Writing a {count} byte message.");
-
-            public static void SSEWritingMessage(ILogger logger, long count)
-            {
-                _sseWritingMessage(logger, count, null);
             }
         }
     }

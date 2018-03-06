@@ -2,13 +2,13 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.IO.Pipelines;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Sockets.Client.Http;
 using Microsoft.AspNetCore.Sockets.Client.Internal;
@@ -21,7 +21,7 @@ using Newtonsoft.Json;
 
 namespace Microsoft.AspNetCore.Sockets.Client
 {
-    public partial class HttpConnection : IConnection
+    public class HttpConnection : IConnection
     {
         private static readonly TimeSpan HttpClientTimeout = TimeSpan.FromSeconds(120);
 
@@ -31,7 +31,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
         private volatile ConnectionState _connectionState = ConnectionState.Disconnected;
         private readonly object _stateChangeLock = new object();
 
-        private volatile IDuplexPipe _transportChannel;
+        private volatile ChannelConnection<byte[], SendMessage> _transportChannel;
         private readonly HttpClient _httpClient;
         private readonly HttpOptions _httpOptions;
         private volatile ITransport _transport;
@@ -43,8 +43,8 @@ namespace Microsoft.AspNetCore.Sockets.Client
         private string _connectionId;
         private Exception _abortException;
         private readonly TimeSpan _eventQueueDrainTimeout = TimeSpan.FromSeconds(5);
-        private PipeReader Input => _transportChannel.Input;
-        private PipeWriter Output => _transportChannel.Output;
+        private ChannelReader<byte[]> Input => _transportChannel.Input;
+        private ChannelWriter<SendMessage> Output => _transportChannel.Output;
         private readonly List<ReceiveCallback> _callbacks = new List<ReceiveCallback>();
         private readonly TransportType _requestedTransportType = TransportType.All;
         private readonly ConnectionLogScope _logScope;
@@ -144,7 +144,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
         private async Task StartAsyncInternal()
         {
-            Log.HttpConnectionStarting(_logger);
+            _logger.HttpConnectionStarting();
 
             try
             {
@@ -162,7 +162,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     // Connection is being disposed while start was in progress
                     if (_connectionState == ConnectionState.Disposed)
                     {
-                        Log.HttpConnectionClosed(_logger);
+                        _logger.HttpConnectionClosed();
                         return;
                     }
 
@@ -170,7 +170,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     connectUrl = CreateConnectUrl(Url, negotiationResponse);
                 }
 
-                Log.StartingTransport(_logger, _transport, connectUrl);
+                _logger.StartingTransport(_transport, connectUrl);
                 await StartTransport(connectUrl);
             }
             catch
@@ -187,7 +187,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             {
                 _closeTcs = new TaskCompletionSource<object>();
 
-                Input.OnWriterCompleted(async (exception, state) =>
+                _ = Input.Completion.ContinueWith(async t =>
                 {
                     // Grab the exception and then clear it.
                     // See comment at AbortAsync for more discussion on the thread-safety
@@ -200,16 +200,16 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     // to make sure that the message removed from the channel is processed before we drain the queue.
                     // There is a short window between we start the channel and assign the _receiveLoopTask a value.
                     // To make sure that _receiveLoopTask can be awaited (i.e. is not null) we need to await _startTask.
-                    Log.ProcessRemainingMessages(_logger);
+                    _logger.ProcessRemainingMessages();
 
                     await _startTcs.Task;
                     await _receiveLoopTask;
 
-                    Log.DrainEvents(_logger);
+                    _logger.DrainEvents();
 
                     await Task.WhenAny(_eventQueue.Drain().NoThrow(), Task.Delay(_eventQueueDrainTimeout));
 
-                    Log.CompleteClosed(_logger);
+                    _logger.CompleteClosed();
                     _logScope.ConnectionId = null;
 
                     // At this point the connection can be either in the Connected or Disposed state. The state should be changed
@@ -221,9 +221,9 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
                     try
                     {
-                        if (exception != null)
+                        if (t.IsFaulted)
                         {
-                            Closed?.Invoke(exception);
+                            Closed?.Invoke(t.Exception.InnerException);
                         }
                         else
                         {
@@ -235,10 +235,9 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     catch (Exception ex)
                     {
                         // Suppress (but log) the exception, this is user code
-                        Log.ErrorDuringClosedEvent(_logger, ex);
+                        _logger.ErrorDuringClosedEvent(ex);
                     }
-
-                }, null);
+                });
 
                 _receiveLoopTask = ReceiveAsync();
             }
@@ -249,7 +248,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             try
             {
                 // Get a connection ID from the server
-                Log.EstablishingConnection(logger, url);
+                logger.EstablishingConnection(url);
                 var urlBuilder = new UriBuilder(url);
                 if (!urlBuilder.Path.EndsWith("/"))
                 {
@@ -270,7 +269,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             }
             catch (Exception ex)
             {
-                Log.ErrorWithNegotiation(logger, url, ex);
+                logger.ErrorWithNegotiation(url, ex);
                 throw;
             }
         }
@@ -326,14 +325,15 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
         private async Task StartTransport(Uri connectUrl)
         {
-            var options = new PipeOptions(readerScheduler: PipeScheduler.ThreadPool);
-            var pair = DuplexPipe.CreateConnectionPair(options, options);
-            _transportChannel = pair.Transport;
+            var applicationToTransport = Channel.CreateUnbounded<SendMessage>();
+            var transportToApplication = Channel.CreateUnbounded<byte[]>();
+            var applicationSide = ChannelConnection.Create(applicationToTransport, transportToApplication);
+            _transportChannel = ChannelConnection.Create(transportToApplication, applicationToTransport);
 
             // Start the transport, giving it one end of the pipeline
             try
             {
-                await _transport.StartAsync(connectUrl, pair.Application, GetTransferMode(), this);
+                await _transport.StartAsync(connectUrl, applicationSide, GetTransferMode(), this);
 
                 // actual transfer mode can differ from the one that was requested so set it on the feature
                 if (!_transport.Mode.HasValue)
@@ -345,7 +345,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             }
             catch (Exception ex)
             {
-                Log.ErrorStartingTransport(_logger, _transport, ex);
+                _logger.ErrorStartingTransport(_transport, ex);
                 throw;
             }
         }
@@ -377,76 +377,61 @@ namespace Microsoft.AspNetCore.Sockets.Client
         {
             try
             {
-                Log.HttpReceiveStarted(_logger);
+                _logger.HttpReceiveStarted();
 
-                while (true)
+                while (await Input.WaitToReadAsync())
                 {
                     if (_connectionState != ConnectionState.Connected)
                     {
-                        Log.SkipRaisingReceiveEvent(_logger);
-
-                        break;
+                        _logger.SkipRaisingReceiveEvent();
+                        // drain
+                        Input.TryRead(out _);
+                        continue;
                     }
 
-                    var result = await Input.ReadAsync();
-                    var buffer = result.Buffer;
-
-                    try
+                    if (Input.TryRead(out var buffer))
                     {
-                        if (!buffer.IsEmpty)
+                        _logger.ScheduleReceiveEvent();
+                        _ = _eventQueue.Enqueue(async () =>
                         {
-                            Log.ScheduleReceiveEvent(_logger);
-                            var data = buffer.ToArray();
+                            _logger.RaiseReceiveEvent();
 
-                            _ = _eventQueue.Enqueue(async () =>
+                            // Copying the callbacks to avoid concurrency issues
+                            ReceiveCallback[] callbackCopies;
+                            lock (_callbacks)
                             {
-                                Log.RaiseReceiveEvent(_logger);
+                                callbackCopies = new ReceiveCallback[_callbacks.Count];
+                                _callbacks.CopyTo(callbackCopies);
+                            }
 
-                                // Copying the callbacks to avoid concurrency issues
-                                ReceiveCallback[] callbackCopies;
-                                lock (_callbacks)
+                            foreach (var callbackObject in callbackCopies)
+                            {
+                                try
                                 {
-                                    callbackCopies = new ReceiveCallback[_callbacks.Count];
-                                    _callbacks.CopyTo(callbackCopies);
+                                    await callbackObject.InvokeAsync(buffer);
                                 }
-
-                                foreach (var callbackObject in callbackCopies)
+                                catch (Exception ex)
                                 {
-                                    try
-                                    {
-                                        await callbackObject.InvokeAsync(data);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        Log.ExceptionThrownFromCallback(_logger, nameof(OnReceived), ex);
-                                    }
+                                    _logger.ExceptionThrownFromCallback(nameof(OnReceived), ex);
                                 }
-                            });
-
-                        }
-                        else if (result.IsCompleted)
-                        {
-                            break;
-                        }
+                            }
+                        });
                     }
-                    finally
+                    else
                     {
-                        Input.AdvanceTo(buffer.End);
+                        _logger.FailedReadingMessage();
                     }
                 }
+
+                await Input.Completion;
             }
             catch (Exception ex)
             {
-                Input.Complete(ex);
-
-                Log.ErrorReceiving(_logger, ex);
-            }
-            finally
-            {
-                Input.Complete();
+                Output.TryComplete(ex);
+                _logger.ErrorReceiving(ex);
             }
 
-            Log.EndReceive(_logger);
+            _logger.EndReceive();
         }
 
         public async Task SendAsync(byte[] data, CancellationToken cancellationToken = default) =>
@@ -465,11 +450,23 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     "Cannot send messages when the connection is not in the Connected state.");
             }
 
-            Log.SendingMessage(_logger);
+            // TaskCreationOptions.RunContinuationsAsynchronously ensures that continuations awaiting
+            // SendAsync (i.e. user's code) are not running on the same thread as the code that sets
+            // TaskCompletionSource result. This way we prevent from user's code blocking our channel
+            // send loop.
+            var sendTcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var message = new SendMessage(data, sendTcs);
 
-            cancellationToken.ThrowIfCancellationRequested();
+            _logger.SendingMessage();
 
-            await Output.WriteAsync(data);
+            while (await Output.WaitToWriteAsync(cancellationToken))
+            {
+                if (Output.TryWrite(message))
+                {
+                    await sendTcs.Task;
+                    break;
+                }
+            }
         }
 
         // AbortAsync creates a few thread-safety races that we are OK with.
@@ -494,7 +491,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             {
                 if (!(_connectionState == ConnectionState.Connecting || _connectionState == ConnectionState.Connected))
                 {
-                    Log.SkippingStop(_logger);
+                    _logger.SkippingStop();
                     return;
                 }
             }
@@ -507,7 +504,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             // See comment at AbortAsync for more discussion on the thread-safety of this.
             _abortException = exception;
 
-            Log.StoppingClient(_logger);
+            _logger.StoppingClient();
 
             try
             {
@@ -519,45 +516,24 @@ namespace Microsoft.AspNetCore.Sockets.Client
                 // _startTask is returned to the user and they should handle exceptions.
             }
 
-            TaskCompletionSource<object> closeTcs = null;
-            Task receiveLoopTask = null;
-            ITransport transport = null;
-
-            lock (_stateChangeLock)
-            {
-                // Copy locals in lock to prevent a race when the server closes the connection and StopAsync is called
-                // at the same time
-                if (_connectionState != ConnectionState.Connected)
-                {
-                    // If not Connected then someone else disconnected while StopAsync was in progress, we can now NO-OP
-                    return;
-                }
-
-                // Create locals of relevant member variables to prevent a race when Closed event triggers a connect
-                // while StopAsync is still running
-                closeTcs = _closeTcs;
-                receiveLoopTask = _receiveLoopTask;
-                transport = _transport;
-            }
-
             if (_transportChannel != null)
             {
-                Output.Complete();
+                Output.TryComplete();
             }
 
-            if (transport != null)
+            if (_transport != null)
             {
-                await transport.StopAsync();
+                await _transport.StopAsync();
             }
 
-            if (receiveLoopTask != null)
+            if (_receiveLoopTask != null)
             {
-                await receiveLoopTask;
+                await _receiveLoopTask;
             }
 
-            if (closeTcs != null)
+            if (_closeTcs != null)
             {
-                await closeTcs.Task;
+                await _closeTcs.Task;
             }
         }
 
@@ -570,13 +546,13 @@ namespace Microsoft.AspNetCore.Sockets.Client
 
             if (ChangeState(to: ConnectionState.Disposed) == ConnectionState.Disposed)
             {
-                Log.SkippingDispose(_logger);
+                _logger.SkippingDispose();
 
                 // the connection was already disposed
                 return;
             }
 
-            Log.DisposingClient(_logger);
+            _logger.DisposingClient();
 
             _httpClient?.Dispose();
             _scopeDisposable.Dispose();
@@ -638,7 +614,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                     _connectionState = to;
                 }
 
-                Log.ConnectionStateChanged(_logger, state, to);
+                _logger.ConnectionStateChanged(state, to);
                 return state;
             }
         }
@@ -649,7 +625,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
             {
                 var state = _connectionState;
                 _connectionState = to;
-                Log.ConnectionStateChanged(_logger, state, to);
+                _logger.ConnectionStateChanged(state, to);
                 return state;
             }
         }
