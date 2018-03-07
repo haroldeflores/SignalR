@@ -92,6 +92,9 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                     Assert.Equal(bytes, buffer.Array.AsSpan().Slice(0, result.Count).ToArray());
 
+                    logger.LogInformation("Waiting for close");
+                    result = await ws.ReceiveAsync(buffer, CancellationToken.None).OrTimeout();
+                    Assert.Equal(WebSocketMessageType.Close, result.MessageType);
                     logger.LogInformation("Closing socket");
                     await ws.CloseAsync(WebSocketCloseStatus.Empty, "", CancellationToken.None).OrTimeout();
                     logger.LogInformation("Closed socket");
@@ -147,7 +150,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             }
         }
 
-        [Theory]
+        [Theory(Skip = "https://github.com/aspnet/SignalR/issues/1485")]
         [MemberData(nameof(TransportTypesAndTransferModes))]
         public async Task ConnectionCanSendAndReceiveMessages(TransportType transportType, TransferMode requestedTransferMode)
         {
@@ -257,7 +260,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         [MemberData(nameof(MessageSizesData))]
         public async Task ConnectionCanSendAndReceiveDifferentMessageSizesWebSocketsTransport(string message)
         {
-            using (StartLog(out var loggerFactory, testName: $"ConnectionCanSendAndReceiveDifferentMessageSizesWebSocketsTransport_{message.Length}"))
+            using (StartLog(out var loggerFactory, LogLevel.Trace, testName: $"ConnectionCanSendAndReceiveDifferentMessageSizesWebSocketsTransport_{message.Length}"))
             {
                 var logger = loggerFactory.CreateLogger<EndToEndTests>();
 
@@ -287,7 +290,8 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                     logger.LogInformation("Sent message", bytes.Length);
 
                     logger.LogInformation("Receiving message");
-                    var receivedData = await receiveTcs.Task.OrTimeout();
+                    // No timeout here because it can take a while to receive all the bytes
+                    var receivedData = await receiveTcs.Task;
                     Assert.Equal(message, Encoding.UTF8.GetString(receivedData));
                     logger.LogInformation("Completed receive");
                 }
@@ -326,8 +330,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartLog(out var loggerFactory, testName: $"ConnectionCanSendAndReceiveMessages_{transportType.ToString()}"))
             {
-                _serverFixture.SetTestLoggerFactory(loggerFactory);
-
                 var logger = loggerFactory.CreateLogger<EndToEndTests>();
 
                 var url = _serverFixture.Url + "/uncreatable";

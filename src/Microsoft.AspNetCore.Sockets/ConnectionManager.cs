@@ -6,9 +6,9 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipelines;
 using System.Net.WebSockets;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Sockets.Internal;
@@ -56,24 +56,24 @@ namespace Microsoft.AspNetCore.Sockets
             return _connections.TryGetValue(id, out connection);
         }
 
-        public DefaultConnectionContext CreateConnection()
+        public DefaultConnectionContext CreateConnection(PipeOptions transportPipeOptions, PipeOptions appPipeOptions)
         {
             var id = MakeNewConnectionId();
 
             _logger.CreatedNewConnection(id);
             var connectionTimer = SocketEventSource.Log.ConnectionStart(id);
+            var pair = DuplexPipe.CreateConnectionPair(transportPipeOptions, appPipeOptions);
 
-            var transportToApplication = Channel.CreateUnbounded<byte[]>();
-            var applicationToTransport = Channel.CreateUnbounded<byte[]>();
-
-            var transportSide = ChannelConnection.Create<byte[]>(applicationToTransport, transportToApplication);
-            var applicationSide = ChannelConnection.Create<byte[]>(transportToApplication, applicationToTransport);
-
-            var connection = new DefaultConnectionContext(id, applicationSide, transportSide);
+            var connection = new DefaultConnectionContext(id, pair.Application, pair.Transport);
             connection.ConnectionTimer = connectionTimer;
 
             _connections.TryAdd(id, connection);
             return connection;
+        }
+
+        public DefaultConnectionContext CreateConnection()
+        {
+            return CreateConnection(PipeOptions.Default, PipeOptions.Default);
         }
 
         public void RemoveConnection(string id)

@@ -402,7 +402,14 @@ namespace Microsoft.AspNetCore.SignalR.Redis
                     var invocation = message.CreateInvocation();
                     foreach (var connection in _connections)
                     {
-                        tasks.Add(connection.WriteAsync(invocation));
+                        try
+                        {
+                            tasks.Add(connection.WriteAsync(invocation));
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.FailedWritingMessage(ex);
+                        }
                     }
 
                     await Task.WhenAll(tasks);
@@ -434,7 +441,14 @@ namespace Microsoft.AspNetCore.SignalR.Redis
                     {
                         if (!excludedIds.Contains(connection.ConnectionId))
                         {
-                            tasks.Add(connection.WriteAsync(invocation));
+                            try
+                            {
+                                tasks.Add(connection.WriteAsync(invocation));
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.FailedWritingMessage(ex);
+                            }
                         }
                     }
 
@@ -533,9 +547,9 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             {
                 try
                 {
-                    var message = DeserializeMessage<HubInvocationMessage>(data);
+                    var message = DeserializeMessage<RedisInvocationMessage>(data);
 
-                    await connection.WriteAsync(message);
+                    await connection.WriteAsync(message.CreateInvocation());
                 }
                 catch (Exception ex)
                 {
@@ -562,7 +576,14 @@ namespace Microsoft.AspNetCore.SignalR.Redis
                             continue;
                         }
 
-                        tasks.Add(groupConnection.WriteAsync(invocation));
+                        try
+                        {
+                            tasks.Add(groupConnection.WriteAsync(invocation));
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.FailedWritingMessage(ex);
+                        }
                     }
 
                     await Task.WhenAll(tasks);
@@ -582,15 +603,15 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             }
             var publishTasks = new List<Task>(connectionIds.Count);
             var message = new RedisInvocationMessage(target: methodName, arguments: args);
-            
-            foreach(string connectionId in connectionIds)
+
+            foreach (string connectionId in connectionIds)
             {
                 var connection = _connections[connectionId];
                 // If the connection is local we can skip sending the message through the bus since we require sticky connections.
                 // This also saves serializing and deserializing the message!
                 if (connection != null)
                 {
-                     publishTasks.Add(connection.WriteAsync(message.CreateInvocation()));
+                    publishTasks.Add(connection.WriteAsync(message.CreateInvocation()));
                 }
                 else
                 {

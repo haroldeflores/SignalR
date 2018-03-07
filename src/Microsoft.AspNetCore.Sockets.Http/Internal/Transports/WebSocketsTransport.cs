@@ -2,25 +2,25 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO.Pipelines;
 using System.Net.WebSockets;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Sockets.Internal.Transports
 {
-    public class WebSocketsTransport : IHttpTransport
+    public partial class WebSocketsTransport : IHttpTransport
     {
         private readonly WebSocketOptions _options;
         private readonly ILogger _logger;
-        private readonly Channel<byte[]> _application;
+        private readonly IDuplexPipe _application;
         private readonly DefaultConnectionContext _connection;
+        private volatile bool _aborted;
 
-        public WebSocketsTransport(WebSocketOptions options, Channel<byte[]> application, DefaultConnectionContext connection, ILoggerFactory loggerFactory)
+        public WebSocketsTransport(WebSocketOptions options, IDuplexPipe application, DefaultConnectionContext connection, ILoggerFactory loggerFactory)
         {
             if (options == null)
             {
@@ -49,7 +49,7 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Transports
 
             using (var ws = await context.WebSockets.AcceptWebSocketAsync(_options.SubProtocol))
             {
-                _logger.SocketOpened();
+                Log.SocketOpened(_logger);
 
                 try
                 {
@@ -57,7 +57,7 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Transports
                 }
                 finally
                 {
-                    _logger.SocketClosed();
+                    Log.SocketClosed(_logger);
                 }
             }
         }
@@ -68,145 +68,206 @@ namespace Microsoft.AspNetCore.Sockets.Internal.Transports
             var receiving = StartReceiving(socket);
             var sending = StartSending(socket);
 
-            // Wait for something to shut down.
-            var trigger = await Task.WhenAny(
-                receiving,
-                sending);
+            // Wait for send or receive to complete
+            var trigger = await Task.WhenAny(receiving, sending);
 
-            var failed = trigger.IsCanceled || trigger.IsFaulted;
-            var task = Task.CompletedTask;
             if (trigger == receiving)
             {
-                task = sending;
-                _logger.WaitingForSend();
+                Log.WaitingForSend(_logger);
+
+                // We're waiting for the application to finish and there are 2 things it could be doing
+                // 1. Waiting for application data
+                // 2. Waiting for a websocket send to complete
+
+                // Cancel the application so that ReadAsync yields
+                _application.Input.CancelPendingRead();
+
+                using (var delayCts = new CancellationTokenSource())
+                {
+                    var resultTask = await Task.WhenAny(sending, Task.Delay(_options.CloseTimeout, delayCts.Token));
+
+                    if (resultTask != sending)
+                    {
+                        // We timed out so now we're in ungraceful shutdown mode
+                        Log.CloseTimedOut(_logger);
+
+                        // Abort the websocket if we're stuck in a pending send to the client
+                        _aborted = true;
+
+                        socket.Abort();
+                    }
+                    else
+                    {
+                        delayCts.Cancel();
+                    }
+                }
             }
             else
             {
-                task = receiving;
-                _logger.WaitingForClose();
+                Log.WaitingForClose(_logger);
+
+                // We're waiting on the websocket to close and there are 2 things it could be doing
+                // 1. Waiting for websocket data
+                // 2. Waiting on a flush to complete (backpressure being applied)
+
+                using (var delayCts = new CancellationTokenSource())
+                {
+                    var resultTask = await Task.WhenAny(receiving, Task.Delay(_options.CloseTimeout, delayCts.Token));
+
+                    if (resultTask != receiving)
+                    {
+                        // Abort the websocket if we're stuck in a pending receive from the client
+                        _aborted = true;
+
+                        socket.Abort();
+
+                        // Cancel any pending flush so that we can quit
+                        _application.Output.CancelPendingFlush();
+                    }
+                    else
+                    {
+                        delayCts.Cancel();
+                    }
+                }
             }
-
-            // We're done writing
-            _application.Writer.TryComplete();
-
-            await socket.CloseOutputAsync(failed ? WebSocketCloseStatus.InternalServerError : WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
-
-            var resultTask = await Task.WhenAny(task, Task.Delay(_options.CloseTimeout));
-
-            if (resultTask != task)
-            {
-                _logger.CloseTimedOut();
-                socket.Abort();
-            }
-            else
-            {
-                // Observe any exceptions from second completed task
-                task.GetAwaiter().GetResult();
-            }
-
-            // Observe any exceptions from original completed task
-            trigger.GetAwaiter().GetResult();
         }
 
-        private async Task<WebSocketReceiveResult> StartReceiving(WebSocket socket)
+        private async Task StartReceiving(WebSocket socket)
         {
-            // REVIEW: This code was copied from the client, it's highly unoptimized at the moment (especially
-            // for server logic)
-            var incomingMessage = new List<ArraySegment<byte>>();
-            while (true)
+            try
             {
-                const int bufferSize = 4096;
-                var totalBytes = 0;
-                WebSocketReceiveResult receiveResult;
-                do
+                while (true)
                 {
-                    var buffer = new ArraySegment<byte>(new byte[bufferSize]);
+                    var memory = _application.Output.GetMemory();
+
+#if NETCOREAPP2_1
+                    var receiveResult = await socket.ReceiveAsync(memory, CancellationToken.None);
+#else
+                    var isArray = memory.TryGetArray(out var arraySegment);
+                    Debug.Assert(isArray);
 
                     // Exceptions are handled above where the send and receive tasks are being run.
-                    receiveResult = await socket.ReceiveAsync(buffer, CancellationToken.None);
+                    var receiveResult = await socket.ReceiveAsync(arraySegment, CancellationToken.None);
+#endif
                     if (receiveResult.MessageType == WebSocketMessageType.Close)
                     {
-                        return receiveResult;
+                        return;
                     }
 
-                    _logger.MessageReceived(receiveResult.MessageType, receiveResult.Count, receiveResult.EndOfMessage);
+                    Log.MessageReceived(_logger, receiveResult.MessageType, receiveResult.Count, receiveResult.EndOfMessage);
 
-                    var truncBuffer = new ArraySegment<byte>(buffer.Array, 0, receiveResult.Count);
-                    incomingMessage.Add(truncBuffer);
-                    totalBytes += receiveResult.Count;
-                } while (!receiveResult.EndOfMessage);
+                    _application.Output.Advance(receiveResult.Count);
 
-                // Making sure the message type is either text or binary
-                Debug.Assert((receiveResult.MessageType == WebSocketMessageType.Binary || receiveResult.MessageType == WebSocketMessageType.Text), "Unexpected message type");
-
-                // TODO: Check received message type against the _options.WebSocketMessageType
-
-                byte[] messageBuffer = null;
-
-                if (incomingMessage.Count > 1)
-                {
-                    messageBuffer = new byte[totalBytes];
-                    var offset = 0;
-                    for (var i = 0; i < incomingMessage.Count; i++)
+                    if (receiveResult.EndOfMessage)
                     {
-                        Buffer.BlockCopy(incomingMessage[i].Array, 0, messageBuffer, offset, incomingMessage[i].Count);
-                        offset += incomingMessage[i].Count;
-                    }
-                }
-                else
-                {
-                    messageBuffer = new byte[incomingMessage[0].Count];
-                    Buffer.BlockCopy(incomingMessage[0].Array, incomingMessage[0].Offset, messageBuffer, 0, incomingMessage[0].Count);
-                }
+                        var flushResult = await _application.Output.FlushAsync();
 
-                _logger.MessageToApplication(messageBuffer.Length);
-                while (await _application.Writer.WaitToWriteAsync())
-                {
-                    if (_application.Writer.TryWrite(messageBuffer))
-                    {
-                        incomingMessage.Clear();
-                        break;
+                        // We canceled in the middle of applying back pressure
+                        // or if the consumer is done
+                        if (flushResult.IsCanceled || flushResult.IsCompleted)
+                        {
+                            break;
+                        }
                     }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignore aborts, don't treat them like transport errors
+            }
+            catch (Exception ex)
+            {
+                if (!_aborted)
+                {
+                    _application.Output.Complete(ex);
+
+                    // We re-throw here so we can communicate that there was an error when sending
+                    // the close frame
+                    throw;
+                }
+            }
+            finally
+            {
+                // We're done writing
+                _application.Output.Complete();
             }
         }
 
-        private async Task StartSending(WebSocket ws)
+        private async Task StartSending(WebSocket socket)
         {
-            while (await _application.Reader.WaitToReadAsync())
+            Exception error = null;
+
+            try
             {
-                // Get a frame from the application
-                while (_application.Reader.TryRead(out var buffer))
+                while (true)
                 {
-                    if (buffer.Length > 0)
+                    var result = await _application.Input.ReadAsync();
+                    var buffer = result.Buffer;
+
+                    // Get a frame from the application
+
+                    try
                     {
-                        try
+                        if (result.IsCanceled)
                         {
-                            _logger.SendPayload(buffer.Length);
-
-                            var webSocketMessageType = (_connection.TransferMode == TransferMode.Binary
-                                ? WebSocketMessageType.Binary
-                                : WebSocketMessageType.Text);
-
-                            if (WebSocketCanSend(ws))
-                            {
-                                await ws.SendAsync(new ArraySegment<byte>(buffer), webSocketMessageType, endOfMessage: true, cancellationToken: CancellationToken.None);
-                            }
-                        }
-                        catch (WebSocketException socketException) when (!WebSocketCanSend(ws))
-                        {
-                            // this can happen when we send the CloseFrame to the client and try to write afterwards
-                            _logger.SendFailed(socketException);
                             break;
                         }
-                        catch (Exception ex)
+
+                        if (!buffer.IsEmpty)
                         {
-                            _logger.ErrorWritingFrame(ex);
+                            try
+                            {
+                                Log.SendPayload(_logger, buffer.Length);
+
+                                var webSocketMessageType = (_connection.TransferMode == TransferMode.Binary
+                                    ? WebSocketMessageType.Binary
+                                    : WebSocketMessageType.Text);
+
+                                if (WebSocketCanSend(socket))
+                                {
+                                    await socket.SendAsync(buffer, webSocketMessageType);
+                                }
+                                else
+                                {
+                                    break;
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                if (!_aborted)
+                                {
+                                    Log.ErrorWritingFrame(_logger, ex);
+                                }
+                                break;
+                            }
+                        }
+                        else if (result.IsCompleted)
+                        {
                             break;
                         }
                     }
+                    finally
+                    {
+                        _application.Input.AdvanceTo(buffer.End);
+                    }
                 }
             }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            finally
+            {
+                // Send the close frame before calling into user code
+                if (WebSocketCanSend(socket))
+                {
+                    // We're done sending, send the close frame to the client if the websocket is still open
+                    await socket.CloseOutputAsync(error != null ? WebSocketCloseStatus.InternalServerError : WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+                }
+
+                _application.Input.Complete();
+            }
+
         }
 
         private static bool WebSocketCanSend(WebSocket ws)

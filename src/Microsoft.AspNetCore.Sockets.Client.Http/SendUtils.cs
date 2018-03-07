@@ -2,101 +2,74 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Collections.Generic;
+using System.Buffers;
 using System.IO;
+using System.IO.Pipelines;
+using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Threading.Channels;
 using Microsoft.AspNetCore.Sockets.Client.Http;
-using Microsoft.AspNetCore.Sockets.Client.Internal;
 using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Sockets.Client
 {
     internal static class SendUtils
     {
-        public static async Task SendMessages(Uri sendUrl, Channel<byte[], SendMessage> application, HttpClient httpClient,
+        public static async Task SendMessages(Uri sendUrl, IDuplexPipe application, HttpClient httpClient,
             HttpOptions httpOptions, CancellationTokenSource transportCts, ILogger logger)
         {
-            logger.SendStarted();
-            IList<SendMessage> messages = null;
+            Log.SendStarted(logger);
+
             try
             {
-                while (await application.Reader.WaitToReadAsync(transportCts.Token))
+                while (true)
                 {
-                    // Grab as many messages as we can from the channel
-                    messages = new List<SendMessage>();
-                    while (!transportCts.IsCancellationRequested && application.Reader.TryRead(out SendMessage message))
+                    var result = await application.Input.ReadAsync(transportCts.Token);
+                    var buffer = result.Buffer;
+
+                    try
                     {
-                        messages.Add(message);
-                    }
+                        // Grab as many messages as we can from the pipe
 
-                    transportCts.Token.ThrowIfCancellationRequested();
-                    if (messages.Count > 0)
-                    {
-                        logger.SendingMessages(messages.Count, sendUrl);
-
-                        // Send them in a single post
-                        var request = new HttpRequestMessage(HttpMethod.Post, sendUrl);
-                        PrepareHttpRequest(request, httpOptions);
-
-                        // TODO: We can probably use a pipeline here or some kind of pooled memory.
-                        // But where do we get the pool from? ArrayBufferPool.Instance?
-                        var memoryStream = new MemoryStream();
-
-                        foreach (var message in messages)
+                        transportCts.Token.ThrowIfCancellationRequested();
+                        if (!buffer.IsEmpty)
                         {
-                            if (message.Payload != null)
-                            {
-                                memoryStream.Write(message.Payload, 0, message.Payload.Length);
-                            }
+                            Log.SendingMessages(logger, buffer.Length, sendUrl);
+
+                            // Send them in a single post
+                            var request = new HttpRequestMessage(HttpMethod.Post, sendUrl);
+                            PrepareHttpRequest(request, httpOptions);
+
+                            request.Content = new ReadOnlySequenceContent(buffer);
+
+                            var response = await httpClient.SendAsync(request, transportCts.Token);
+                            response.EnsureSuccessStatusCode();
+
+                            Log.SentSuccessfully(logger);
                         }
-
-                        memoryStream.Position = 0;
-
-                        // Set the, now filled, stream as the content
-                        request.Content = new StreamContent(memoryStream);
-
-                        var response = await httpClient.SendAsync(request, transportCts.Token);
-                        response.EnsureSuccessStatusCode();
-
-                        logger.SentSuccessfully();
-                        foreach (var message in messages)
+                        else if (result.IsCompleted)
                         {
-                            message.SendResult?.TrySetResult(null);
+                            break;
+                        }
+                        else
+                        {
+                            Log.NoMessages(logger);
                         }
                     }
-                    else
+                    finally
                     {
-                        logger.NoMessages();
+                        application.Input.AdvanceTo(buffer.End);
                     }
                 }
             }
             catch (OperationCanceledException)
             {
-                // transport is being closed
-                if (messages != null)
-                {
-                    foreach (var message in messages)
-                    {
-                        // This will no-op for any messages that were already marked as completed.
-                        message.SendResult?.TrySetCanceled();
-                    }
-                }
-                logger.SendCanceled();
+                Log.SendCanceled(logger);
             }
             catch (Exception ex)
             {
-                logger.ErrorSending(sendUrl, ex);
-                if (messages != null)
-                {
-                    foreach (var message in messages)
-                    {
-                        // This will no-op for any messages that were already marked as completed.
-                        message.SendResult?.TrySetException(ex);
-                    }
-                }
+                Log.ErrorSending(logger, sendUrl, ex);
                 throw;
             }
             finally
@@ -105,7 +78,7 @@ namespace Microsoft.AspNetCore.Sockets.Client
                 transportCts.Cancel();
             }
 
-            logger.SendStopped();
+            Log.SendStopped(logger);
         }
 
         public static void PrepareHttpRequest(HttpRequestMessage request, HttpOptions httpOptions)
@@ -122,6 +95,89 @@ namespace Microsoft.AspNetCore.Sockets.Client
             if (httpOptions?.AccessTokenFactory != null)
             {
                 request.Headers.Add("Authorization", $"Bearer {httpOptions.AccessTokenFactory()}");
+            }
+        }
+
+        private class ReadOnlySequenceContent : HttpContent
+        {
+            private readonly ReadOnlySequence<byte> _buffer;
+
+            public ReadOnlySequenceContent(ReadOnlySequence<byte> buffer)
+            {
+                _buffer = buffer;
+            }
+
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext context)
+            {
+                return stream.WriteAsync(_buffer);
+            }
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = _buffer.Length;
+                return true;
+            }
+        }
+
+        private static class Log
+        {
+            private static readonly Action<ILogger, Exception> _sendStarted =
+                LoggerMessage.Define(LogLevel.Debug, new EventId(100, "SendStarted"), "Starting the send loop.");
+
+            private static readonly Action<ILogger, Exception> _sendStopped =
+                LoggerMessage.Define(LogLevel.Debug, new EventId(101, "SendStopped"), "Send loop stopped.");
+
+            private static readonly Action<ILogger, Exception> _sendCanceled =
+                LoggerMessage.Define(LogLevel.Debug, new EventId(102, "SendCanceled"), "Send loop canceled.");
+
+            private static readonly Action<ILogger, long, Uri, Exception> _sendingMessages =
+                LoggerMessage.Define<long, Uri>(LogLevel.Debug, new EventId(103, "SendingMessages"), "Sending {count} bytes to the server using url: {url}.");
+
+            private static readonly Action<ILogger, Exception> _sentSuccessfully =
+                LoggerMessage.Define(LogLevel.Debug, new EventId(104, "SentSuccessfully"), "Message(s) sent successfully.");
+
+            private static readonly Action<ILogger, Exception> _noMessages =
+                LoggerMessage.Define(LogLevel.Debug, new EventId(105, "NoMessages"), "No messages in batch to send.");
+
+            private static readonly Action<ILogger, Uri, Exception> _errorSending =
+                LoggerMessage.Define<Uri>(LogLevel.Error, new EventId(106, "ErrorSending"), "Error while sending to '{url}'.");
+
+            // When adding a new log message make sure to check with LongPollingTransport and ServerSentEventsTransport that share these logs to not have conflicting EventIds
+            // We start the IDs at 100 to make it easy to avoid conflicting IDs
+
+            public static void SendStarted(ILogger logger)
+            {
+                _sendStarted(logger, null);
+            }
+
+            public static void SendCanceled(ILogger logger)
+            {
+                _sendCanceled(logger, null);
+            }
+
+            public static void SendStopped(ILogger logger)
+            {
+                _sendStopped(logger, null);
+            }
+
+            public static void SendingMessages(ILogger logger, long count, Uri url)
+            {
+                _sendingMessages(logger, count, url, null);
+            }
+
+            public static void SentSuccessfully(ILogger logger)
+            {
+                _sentSuccessfully(logger, null);
+            }
+
+            public static void NoMessages(ILogger logger)
+            {
+                _noMessages(logger, null);
+            }
+
+            public static void ErrorSending(ILogger logger, Uri url, Exception exception)
+            {
+                _errorSending(logger, url, exception);
             }
         }
     }
