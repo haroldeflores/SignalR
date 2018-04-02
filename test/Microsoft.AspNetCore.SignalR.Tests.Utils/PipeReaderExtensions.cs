@@ -28,8 +28,8 @@ namespace System.IO.Pipelines
                 }
                 finally
                 {
-                    // Don't consume or advance
-                    pipeReader.AdvanceTo(result.Buffer.Start, result.Buffer.Start);
+                    // Consume nothing, just wait for everything
+                    pipeReader.AdvanceTo(result.Buffer.Start, result.Buffer.End);
                 }
             }
         }
