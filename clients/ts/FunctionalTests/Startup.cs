@@ -24,10 +24,7 @@ namespace FunctionalTests
         public void ConfigureServices(IServiceCollection services)
         {
             services.AddConnections();
-            services.AddSignalR(options =>
-            {
-                options.EnableDetailedErrors = true;
-            })
+            services.AddSignalR()
                 .AddJsonProtocol(options =>
                 {
                     // we are running the same tests with JSON and MsgPack protocols and having

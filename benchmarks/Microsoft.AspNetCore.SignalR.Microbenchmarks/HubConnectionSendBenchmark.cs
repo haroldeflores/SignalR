@@ -24,18 +24,13 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
         [GlobalSetup]
         public void GlobalSetup()
         {
-            var writer = MemoryBufferWriter.Get();
-            try
+            using (var writer = new MemoryBufferWriter())
             {
                 HandshakeProtocol.WriteResponseMessage(HandshakeResponseMessage.Empty, writer);
                 var handshakeResponseResult = new ReadResult(new ReadOnlySequence<byte>(writer.ToArray()), false, false);
 
                 _pipe = new TestDuplexPipe();
                 _pipe.AddReadResult(new ValueTask<ReadResult>(handshakeResponseResult));
-            }
-            finally
-            {
-                MemoryBufferWriter.Return(writer);
             }
 
             _tcs = new TaskCompletionSource<ReadResult>();

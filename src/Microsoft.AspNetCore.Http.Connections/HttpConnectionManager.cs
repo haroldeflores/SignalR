@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Microsoft.AspNetCore.Http.Connections
 {
-    public partial class HttpConnectionManager
+    public class HttpConnectionManager
     {
         // TODO: Consider making this configurable? At least for testing?
         private static readonly TimeSpan _heartbeatTickRate = TimeSpan.FromSeconds(1);
@@ -75,7 +75,7 @@ namespace Microsoft.AspNetCore.Http.Connections
         {
             var id = MakeNewConnectionId();
 
-            Log.CreatedNewConnection(_logger, id);
+            _logger.CreatedNewConnection(id);
             var connectionTimer = HttpConnectionsEventSource.Log.ConnectionStart(id);
 
             var connection = new HttpConnectionContext(id);
@@ -100,7 +100,7 @@ namespace Microsoft.AspNetCore.Http.Connections
             {
                 // Remove the connection completely
                 HttpConnectionsEventSource.Log.ConnectionStop(id, pair.Timer);
-                Log.RemovedConnection(_logger, id);
+                _logger.RemovedConnection(id);
             }
         }
 
@@ -143,7 +143,7 @@ namespace Microsoft.AspNetCore.Http.Connections
                 // Time the scan so we know if it gets slower than 1sec
                 var timer = ValueStopwatch.StartNew();
                 HttpConnectionsEventSource.Log.ScanningConnections();
-                Log.ScanningConnections(_logger);
+                _logger.ScanningConnections();
 
                 // Scan the registered connections looking for ones that have timed out
                 foreach (var c in _connections)
@@ -170,7 +170,7 @@ namespace Microsoft.AspNetCore.Http.Connections
                     // But don't clean up connections while the debugger is attached.
                     if (!Debugger.IsAttached && status == HttpConnectionContext.ConnectionStatus.Inactive && (DateTimeOffset.UtcNow - lastSeenUtc).TotalSeconds > 5)
                     {
-                        Log.ConnectionTimedOut(_logger, connection.ConnectionId);
+                        _logger.ConnectionTimedOut(connection.ConnectionId);
                         HttpConnectionsEventSource.Log.ConnectionTimedOut(connection.ConnectionId);
                         var ignore = DisposeAndRemoveAsync(connection);
                     }
@@ -184,7 +184,7 @@ namespace Microsoft.AspNetCore.Http.Connections
                 // TODO: We could use this timer to determine if the connection scanner is too slow, but we need an idea of what "too slow" is.
                 var elapsed = timer.GetElapsedTime();
                 HttpConnectionsEventSource.Log.ScannedConnections(elapsed);
-                Log.ScannedConnections(_logger, elapsed);
+                _logger.ScannedConnections(elapsed);
 
                 // Resume once we finished processing all connections
                 _timer.Change(_heartbeatTickRate, _heartbeatTickRate);
@@ -229,15 +229,15 @@ namespace Microsoft.AspNetCore.Http.Connections
             }
             catch (IOException ex)
             {
-                Log.ConnectionReset(_logger, connection.ConnectionId, ex);
+                _logger.ConnectionReset(connection.ConnectionId, ex);
             }
             catch (WebSocketException ex) when (ex.InnerException is IOException)
             {
-                Log.ConnectionReset(_logger, connection.ConnectionId, ex);
+                _logger.ConnectionReset(connection.ConnectionId, ex);
             }
             catch (Exception ex)
             {
-                Log.FailedDispose(_logger, connection.ConnectionId, ex);
+                _logger.FailedDispose(connection.ConnectionId, ex);
             }
             finally
             {

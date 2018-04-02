@@ -20,10 +20,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         public void ConfigureServices(IServiceCollection services)
         {
-            services.AddSignalR(options =>
-            {
-                options.EnableDetailedErrors = true;
-            })
+            services.AddSignalR()
                 .AddMessagePackProtocol();
             services.AddAuthorization(options =>
             {

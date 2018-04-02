@@ -1547,10 +1547,8 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
         [Theory]
         [MemberData(nameof(StreamingMethodAndHubProtocols))]
-        public async Task HubsCanStreamResponses(string method, string protocolName)
+        public async Task HubsCanStreamResponses(string method, IHubProtocol protocol)
         {
-            var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
-
             var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
             var connectionHandler = serviceProvider.GetService<HubConnectionHandler<StreamingHub>>();
             var invocationBinder = new Mock<IInvocationBinder>();
@@ -1694,9 +1692,9 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                     nameof(StreamingHub.CounterObservable), nameof(StreamingHub.CounterObservableAsync), nameof(StreamingHub.CounterObservableValueTaskAsync)
                 })
                 {
-                    foreach (var protocolName in HubProtocolHelpers.AllProtocolNames)
+                    foreach (var protocol in new IHubProtocol[] { new JsonHubProtocol(), new MessagePackHubProtocol() })
                     {
-                        yield return new object[] { method, protocolName };
+                        yield return new object[] { method, protocol };
                     }
                 }
             }

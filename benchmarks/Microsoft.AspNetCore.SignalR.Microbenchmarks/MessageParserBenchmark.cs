@@ -24,31 +24,21 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
         {
             var buffer = new byte[MessageLength];
             Random.NextBytes(buffer);
-            var writer = MemoryBufferWriter.Get();
-            try
+            using (var writer = new MemoryBufferWriter())
             {
                 BinaryMessageFormatter.WriteLengthPrefix(buffer.Length, writer);
                 writer.Write(buffer);
                 _binaryInput = writer.ToArray();
             }
-            finally
-            {
-                MemoryBufferWriter.Return(writer);
-            }
 
             buffer = new byte[MessageLength];
             Random.NextBytes(buffer);
-            writer = MemoryBufferWriter.Get();
-            try
+            using (var writer = new MemoryBufferWriter())
             {
                 writer.Write(buffer);
                 TextMessageFormatter.WriteRecordSeparator(writer);
 
                 _textInput = writer.ToArray();
-            }
-            finally
-            {
-                MemoryBufferWriter.Return(writer);
             }
         }
 

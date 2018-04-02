@@ -30,15 +30,10 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
         [GlobalSetup]
         public void GlobalSetup()
         {
-            var memoryBufferWriter = MemoryBufferWriter.Get();
-            try
+            using (var memoryBufferWriter = new MemoryBufferWriter())
             {
                 HandshakeProtocol.WriteRequestMessage(new HandshakeRequestMessage("json", 1), memoryBufferWriter);
                 _handshakeRequestResult = new ReadResult(new ReadOnlySequence<byte>(memoryBufferWriter.ToArray()), false, false);
-            }
-            finally
-            {
-                MemoryBufferWriter.Return(memoryBufferWriter);
             }
 
             _pipe = new TestDuplexPipe();

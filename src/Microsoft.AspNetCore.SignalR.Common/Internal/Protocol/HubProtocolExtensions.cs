@@ -7,15 +7,10 @@ namespace Microsoft.AspNetCore.SignalR.Internal.Protocol
     {
         public static byte[] WriteToArray(this IHubProtocol hubProtocol, HubMessage message)
         {
-            var writer = MemoryBufferWriter.Get();
-            try
+            using (var writer = new MemoryBufferWriter())
             {
                 hubProtocol.WriteMessage(message, writer);
                 return writer.ToArray();
-            }
-            finally
-            {
-                MemoryBufferWriter.Return(writer);
             }
         }
     }
