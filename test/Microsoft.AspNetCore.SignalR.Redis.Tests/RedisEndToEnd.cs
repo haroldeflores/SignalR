@@ -40,11 +40,13 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
         [ConditionalTheory()]
         [SkipIfDockerNotPresent]
         [MemberData(nameof(TransportTypesAndProtocolTypes))]
-        public async Task HubConnectionCanSendAndReceiveMessages(TransportType transportType, IHubProtocol protocol)
+        public async Task HubConnectionCanSendAndReceiveMessages(HttpTransportType transportType, string protocolName)
         {
             using (StartLog(out var loggerFactory, testName:
-                $"{nameof(HubConnectionCanSendAndReceiveMessages)}_{transportType.ToString()}_{protocol.Name}"))
+                $"{nameof(HubConnectionCanSendAndReceiveMessages)}_{transportType.ToString()}_{protocolName}"))
             {
+                var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
+
                 var connection = CreateConnection(_serverFixture.FirstServer.Url + "/echo", transportType, protocol, loggerFactory);
 
                 await connection.StartAsync().OrTimeout();
@@ -59,11 +61,13 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
         [ConditionalTheory()]
         [SkipIfDockerNotPresent]
         [MemberData(nameof(TransportTypesAndProtocolTypes))]
-        public async Task HubConnectionCanSendAndReceiveGroupMessages(TransportType transportType, IHubProtocol protocol)
+        public async Task HubConnectionCanSendAndReceiveGroupMessages(HttpTransportType transportType, string protocolName)
         {
             using (StartLog(out var loggerFactory, testName:
-                $"{nameof(HubConnectionCanSendAndReceiveGroupMessages)}_{transportType.ToString()}_{protocol.Name}"))
+                $"{nameof(HubConnectionCanSendAndReceiveGroupMessages)}_{transportType.ToString()}_{protocolName}"))
             {
+                var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
+
                 var connection = CreateConnection(_serverFixture.FirstServer.Url + "/echo", transportType, protocol, loggerFactory);
                 var secondConnection = CreateConnection(_serverFixture.SecondServer.Url + "/echo", transportType, protocol, loggerFactory);
 
@@ -85,24 +89,23 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
             }
         }
 
-        private static HubConnection CreateConnection(string url, TransportType transportType, IHubProtocol protocol, ILoggerFactory loggerFactory)
+        private static HubConnection CreateConnection(string url, HttpTransportType transportType, IHubProtocol protocol, ILoggerFactory loggerFactory)
         {
             return new HubConnectionBuilder()
-                .WithUrl(url)
-                .WithTransport(transportType)
                 .WithHubProtocol(protocol)
                 .WithLoggerFactory(loggerFactory)
+                .WithUrl(url, transportType)
                 .Build();
         }
 
-        private static IEnumerable<TransportType> TransportTypes()
+        private static IEnumerable<HttpTransportType> TransportTypes()
         {
             if (TestHelpers.IsWebSocketsSupported())
             {
-                yield return TransportType.WebSockets;
+                yield return HttpTransportType.WebSockets;
             }
-            yield return TransportType.ServerSentEvents;
-            yield return TransportType.LongPolling;
+            yield return HttpTransportType.ServerSentEvents;
+            yield return HttpTransportType.LongPolling;
         }
 
         public static IEnumerable<object[]> TransportTypesAndProtocolTypes
@@ -111,11 +114,11 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
             {
                 foreach (var transport in TransportTypes())
                 {
-                    yield return new object[] { transport, new JsonHubProtocol() };
+                    yield return new object[] { transport, JsonHubProtocol.ProtocolName };
 
-                    if (transport != TransportType.ServerSentEvents)
+                    if (transport != HttpTransportType.ServerSentEvents)
                     {
-                        yield return new object[] { transport, new MessagePackHubProtocol() };
+                        yield return new object[] { transport, MessagePackHubProtocol.ProtocolName };
                     }
                 }
             }

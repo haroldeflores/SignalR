@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.AspNetCore.SignalR.Microbenchmarks.Shared;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
@@ -26,10 +27,15 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
         [GlobalSetup]
         public void GlobalSetup()
         {
-            using (var writer = new MemoryBufferWriter())
+            var writer = MemoryBufferWriter.Get();
+            try
             {
                 HandshakeProtocol.WriteResponseMessage(HandshakeResponseMessage.Empty, writer);
                 _handshakeResponseResult = new ReadResult(new ReadOnlySequence<byte>(writer.ToArray()), false, false);
+            }
+            finally
+            {
+                MemoryBufferWriter.Return(writer);
             }
 
             _pipe = new TestDuplexPipe();
@@ -39,7 +45,11 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
             connection.Features.Set<IConnectionInherentKeepAliveFeature>(new TestConnectionInherentKeepAliveFeature());
             connection.Transport = _pipe;
 
-            _hubConnection = new HubConnection(() => connection, new JsonHubProtocol(), new NullLoggerFactory());
+            var hubConnectionBuilder = new HubConnectionBuilder();
+            hubConnectionBuilder.WithHubProtocol(new JsonHubProtocol());
+            hubConnectionBuilder.WithConnectionFactory(() => connection);
+
+            _hubConnection = hubConnectionBuilder.Build();
         }
 
         private void AddHandshakeResponse()

@@ -24,7 +24,10 @@ namespace FunctionalTests
         public void ConfigureServices(IServiceCollection services)
         {
             services.AddConnections();
-            services.AddSignalR()
+            services.AddSignalR(options =>
+            {
+                options.EnableDetailedErrors = true;
+            })
                 .AddJsonProtocol(options =>
                 {
                     // we are running the same tests with JSON and MsgPack protocols and having
@@ -88,7 +91,7 @@ namespace FunctionalTests
             app.UseSignalR(routes =>
             {
                 routes.MapHub<TestHub>("/testhub");
-                routes.MapHub<TestHub>("/testhub-nowebsockets", options => options.Transports = TransportType.ServerSentEvents | TransportType.LongPolling);
+                routes.MapHub<TestHub>("/testhub-nowebsockets", options => options.Transports = HttpTransportType.ServerSentEvents | HttpTransportType.LongPolling);
                 routes.MapHub<UncreatableHub>("/uncreatable");
                 routes.MapHub<HubWithAuthorization>("/authorizedhub");
             });
