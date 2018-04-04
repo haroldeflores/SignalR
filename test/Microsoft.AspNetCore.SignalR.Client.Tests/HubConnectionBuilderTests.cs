@@ -2,10 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
-using System.Linq;
-using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
-using Microsoft.Extensions.DependencyInjection;
 using MsgPack.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
@@ -19,7 +16,16 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         public void HubConnectionBuiderThrowsIfConnectionFactoryNotConfigured()
         {
             var ex = Assert.Throws<InvalidOperationException>(() => new HubConnectionBuilder().Build());
-            Assert.Equal("Cannot create HubConnection instance. A connection was not configured.", ex.Message);
+            Assert.Equal("Cannot create IConnection instance. The connection factory was not configured.", ex.Message);
+        }
+
+        [Fact]
+        public void WithUrlThrowsForNullUrls()
+        {
+            Assert.Equal("url",
+                Assert.Throws<ArgumentNullException>(() => new HubConnectionBuilder().WithUrl((string)null)).ParamName);
+            Assert.Equal("url",
+                Assert.Throws<ArgumentNullException>(() => new HubConnectionBuilder().WithUrl((Uri)null)).ParamName);
         }
 
         [Fact]
@@ -30,71 +36,50 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         }
 
         [Fact]
-        public void AddJsonProtocolSetsHubProtocolToJsonWithDefaultOptions()
+        public void WithJsonHubProtocolSetsHubProtocolToJsonWithDefaultOptions()
         {
-            var serviceProvider = new HubConnectionBuilder().AddJsonProtocol().Services.BuildServiceProvider();
-
-            var actualProtocol = Assert.IsType<JsonHubProtocol>(serviceProvider.GetService<IHubProtocol>());
+            Assert.True(new HubConnectionBuilder().WithJsonProtocol().TryGetSetting<IHubProtocol>(HubConnectionBuilderDefaults.HubProtocolKey, out var hubProtocol));
+            var actualProtocol = Assert.IsType<JsonHubProtocol>(hubProtocol);
             Assert.IsType<CamelCasePropertyNamesContractResolver>(actualProtocol.PayloadSerializer.ContractResolver);
         }
 
         [Fact]
-        public void AddJsonProtocolSetsHubProtocolToJsonWithProvidedOptions()
+        public void WithJsonHubProtocolSetsHubProtocolToJsonWithProvidedOptions()
         {
-            var serviceProvider = new HubConnectionBuilder().AddJsonProtocol(options =>
+            var expectedOptions = new JsonHubProtocolOptions()
             {
-                options.PayloadSerializerSettings = new JsonSerializerSettings
+                PayloadSerializerSettings = new JsonSerializerSettings()
                 {
                     DateFormatString = "JUST A TEST"
-                };
-            }).Services.BuildServiceProvider();
+                }
+            };
 
-            var actualProtocol = Assert.IsType<JsonHubProtocol>(serviceProvider.GetService<IHubProtocol>());
+            Assert.True(new HubConnectionBuilder().WithJsonProtocol(expectedOptions).TryGetSetting<IHubProtocol>(HubConnectionBuilderDefaults.HubProtocolKey, out var hubProtocol));
+            var actualProtocol = Assert.IsType<JsonHubProtocol>(hubProtocol);
             Assert.Equal("JUST A TEST", actualProtocol.PayloadSerializer.DateFormatString);
         }
 
         [Fact]
-        public void WithConnectionFactorySetsConnectionFactory()
+        public void WithMessagePackHubProtocolSetsHubProtocolToMsgPackWithDefaultOptions()
         {
-            Func<IConnection> connectionFactory = () => null;
-
-            var serviceProvider = new HubConnectionBuilder().WithConnectionFactory(connectionFactory).Services.BuildServiceProvider();
-
-            Assert.Equal(connectionFactory, serviceProvider.GetService<Func<IConnection>>());
-        }
-
-        [Fact]
-        public void BuildCanOnlyBeCalledOnce()
-        {
-            var builder = new HubConnectionBuilder().WithConnectionFactory(() => null);
-
-            Assert.NotNull(builder.Build());
-
-            var ex = Assert.Throws<InvalidOperationException>(() => builder.Build());
-            Assert.Equal("HubConnectionBuilder allows creation only of a single instance of HubConnection.", ex.Message);
-        }
-
-        [Fact]
-        public void AddMessagePackProtocolSetsHubProtocolToMsgPackWithDefaultOptions()
-        {
-            var serviceProvider = new HubConnectionBuilder().AddMessagePackProtocol().Services.BuildServiceProvider();
-
-            var actualProtocol = Assert.IsType<MessagePackHubProtocol>(serviceProvider.GetService<IHubProtocol>());
+            Assert.True(new HubConnectionBuilder().WithMessagePackProtocol().TryGetSetting<IHubProtocol>(HubConnectionBuilderDefaults.HubProtocolKey, out var hubProtocol));
+            var actualProtocol = Assert.IsType<MessagePackHubProtocol>(hubProtocol);
             Assert.Equal(SerializationMethod.Map, actualProtocol.SerializationContext.SerializationMethod);
         }
 
         [Fact]
-        public void AddMessagePackProtocolSetsHubProtocolToMsgPackWithProvidedOptions()
+        public void WithMessagePackHubProtocolSetsHubProtocolToMsgPackWithProvidedOptions()
         {
-            var serviceProvider = new HubConnectionBuilder().AddMessagePackProtocol(options =>
+            var expectedOptions = new MessagePackHubProtocolOptions()
             {
-                options.SerializationContext = new SerializationContext
+                SerializationContext = new SerializationContext()
                 {
                     SerializationMethod = SerializationMethod.Array
-                };
-            }).Services.BuildServiceProvider();
+                }
+            };
 
-            var actualProtocol = Assert.IsType<MessagePackHubProtocol>(serviceProvider.GetService<IHubProtocol>());
+            Assert.True(new HubConnectionBuilder().WithMessagePackProtocol(expectedOptions).TryGetSetting<IHubProtocol>(HubConnectionBuilderDefaults.HubProtocolKey, out var hubProtocol));
+            var actualProtocol = Assert.IsType<MessagePackHubProtocol>(hubProtocol);
             Assert.Equal(SerializationMethod.Array, actualProtocol.SerializationContext.SerializationMethod);
         }
     }

@@ -20,10 +20,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         public void ConfigureServices(IServiceCollection services)
         {
-            services.AddSignalR(options =>
-            {
-                options.EnableDetailedErrors = true;
-            })
+            services.AddSignalR()
                 .AddMessagePackProtocol();
             services.AddAuthorization(options =>
             {
@@ -58,7 +55,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
                 routes.MapHub<DynamicTestHub>("/dynamic");
                 routes.MapHub<TestHubT>("/hubT");
                 routes.MapHub<HubWithAuthorization>("/authorizedhub");
-                routes.MapHub<TestHub>("/default-nowebsockets", options => options.Transports = HttpTransportType.LongPolling | HttpTransportType.ServerSentEvents);
+                routes.MapHub<TestHub>("/default-nowebsockets", options => options.Transports = TransportType.LongPolling | TransportType.ServerSentEvents);
             });
 
             app.Run(async (context) =>

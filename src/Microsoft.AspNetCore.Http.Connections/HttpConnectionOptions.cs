@@ -10,7 +10,7 @@ namespace Microsoft.AspNetCore.Http.Connections
     {
         public IList<IAuthorizeData> AuthorizationData { get; } = new List<IAuthorizeData>();
 
-        public HttpTransportType Transports { get; set; } = HttpTransportType.All;
+        public TransportType Transports { get; set; } = TransportType.All;
 
         public WebSocketOptions WebSockets { get; } = new WebSocketOptions();
 

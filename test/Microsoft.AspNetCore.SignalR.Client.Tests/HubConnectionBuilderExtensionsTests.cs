@@ -2,114 +2,130 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Linq;
 using System.Net;
-using Microsoft.AspNetCore.Http.Connections;
+using System.Net.Http;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Console;
 using Moq;
 using Xunit;
+using TransportType = Microsoft.AspNetCore.Http.Connections.TransportType;
 
 namespace Microsoft.AspNetCore.SignalR.Client.Tests
 {
     public class HubConnectionBuilderExtensionsTests
     {
         [Fact]
-        public void WithHttpConnectionSetsUrl()
+        public void WithProxyRegistersGivenProxy()
         {
             var connectionBuilder = new HubConnectionBuilder();
-            connectionBuilder.WithUrl("http://tempuri.org");
-
-            var serviceProvider = connectionBuilder.Services.BuildServiceProvider();
-
-            var value = serviceProvider.GetService<IOptions<HttpConnectionOptions>>().Value;
-
-            Assert.Equal(new Uri("http://tempuri.org"), value.Url);
-        }
-
-        [Fact]
-        public void WithHttpConnectionSetsTransport()
-        {
-            var connectionBuilder = new HubConnectionBuilder();
-            connectionBuilder.WithUrl("http://tempuri.org", HttpTransportType.LongPolling);
-
-            var serviceProvider = connectionBuilder.Services.BuildServiceProvider();
-
-            var value = serviceProvider.GetService<IOptions<HttpConnectionOptions>>().Value;
-
-            Assert.Equal(HttpTransportType.LongPolling, value.Transport);
-        }
-
-        [Fact]
-        public void WithHttpConnectionCallsConfigure()
-        {
             var proxy = Mock.Of<IWebProxy>();
-
-            var connectionBuilder = new HubConnectionBuilder();
-            connectionBuilder.WithUrl("http://tempuri.org", options => { options.Proxy = proxy; });
-
-            var serviceProvider = connectionBuilder.Services.BuildServiceProvider();
-
-            var value = serviceProvider.GetService<IOptions<HttpConnectionOptions>>().Value;
-
-            Assert.Same(proxy, value.Proxy);
+            connectionBuilder.WithProxy(proxy);
+            Assert.Same(proxy, connectionBuilder.GetProxy());
         }
 
         [Fact]
-        public void WithConsoleLoggerAddsLogger()
+        public void WithCredentialsRegistersGivenCredentials()
         {
-            var loggingFactory = Mock.Of<ILoggerFactory>();
-
             var connectionBuilder = new HubConnectionBuilder();
-            connectionBuilder.WithLoggerFactory(loggingFactory);
-
-            var serviceProvider = connectionBuilder.Services.BuildServiceProvider();
-
-            var resolvedLoggingFactory = serviceProvider.GetService<ILoggerFactory>();
-
-            Assert.Same(resolvedLoggingFactory, loggingFactory);
+            var credentials = Mock.Of<ICredentials>();
+            connectionBuilder.WithCredentials(credentials);
+            Assert.Same(credentials, connectionBuilder.GetCredentials());
         }
 
         [Fact]
-        public void WithHubProtocolAddsProtocol()
+        public void WithUseDefaultCredentialsRegistersGivenUseDefaultCredentials()
         {
+            var connectionBuilder = new HubConnectionBuilder();
+            var useDefaultCredentials = true;
+            connectionBuilder.WithUseDefaultCredentials(useDefaultCredentials);
+            Assert.Equal(useDefaultCredentials, connectionBuilder.GetUseDefaultCredentials());
+        }
+
+        [Fact]
+        public void WithClientCertificateRegistersGivenClientCertificate()
+        {
+            var connectionBuilder = new HubConnectionBuilder();
+            var certificate = new X509Certificate();
+            connectionBuilder.WithClientCertificate(certificate);
+            Assert.Contains(certificate, connectionBuilder.GetClientCertificates().Cast<X509Certificate>());
+        }
+
+        [Fact]
+        public void WithCookieRegistersGivenCookie()
+        {
+            var connectionBuilder = new HubConnectionBuilder();
+            var cookie = new Cookie("Name!", "Value!", string.Empty, "www.contoso.com");
+            connectionBuilder.WithCookie(cookie);
+            Assert.Equal(1, connectionBuilder.GetCookies().Count);
+        }
+
+        [Fact]
+        public void WithHubProtocolRegistersGivenProtocol()
+        {
+            var connectionBuilder = new HubConnectionBuilder();
             var hubProtocol = Mock.Of<IHubProtocol>();
-
-            var connectionBuilder = new HubConnectionBuilder();
             connectionBuilder.WithHubProtocol(hubProtocol);
-
-            var serviceProvider = connectionBuilder.Services.BuildServiceProvider();
-
-            var resolvedHubProtocol = serviceProvider.GetService<IHubProtocol>();
-
-            Assert.Same(hubProtocol, resolvedHubProtocol);
+            Assert.Same(hubProtocol, connectionBuilder.GetHubProtocol());
         }
 
         [Fact]
-        public void AddJsonProtocolAddsProtocol()
+        public void WithJsonProtocolRegistersJsonProtocol()
         {
             var connectionBuilder = new HubConnectionBuilder();
-            connectionBuilder.AddJsonProtocol();
-
-            var serviceProvider = connectionBuilder.Services.BuildServiceProvider();
-
-            var resolvedHubProtocol = serviceProvider.GetService<IHubProtocol>();
-
-            Assert.IsType<JsonHubProtocol>(resolvedHubProtocol);
+            connectionBuilder.WithJsonProtocol();
+            Assert.IsType<JsonHubProtocol>(connectionBuilder.GetHubProtocol());
         }
 
         [Fact]
-        public void AddMessagePackProtocolAddsProtocol()
+        public void WithMessagePackProtocolRegistersMessagePackProtocol()
         {
             var connectionBuilder = new HubConnectionBuilder();
-            connectionBuilder.AddMessagePackProtocol();
+            connectionBuilder.WithMessagePackProtocol();
+            Assert.IsType<MessagePackHubProtocol>(connectionBuilder.GetHubProtocol());
+        }
 
-            var serviceProvider = connectionBuilder.Services.BuildServiceProvider();
+        [Fact]
+        public void WithLoggerRegistersGivenLogger()
+        {
+            var connectionBuilder = new HubConnectionBuilder();
+            var loggerFactory = Mock.Of<ILoggerFactory>();
+            connectionBuilder.WithLoggerFactory(loggerFactory);
+            Assert.Same(loggerFactory, connectionBuilder.GetLoggerFactory());
+        }
 
-            var resolvedHubProtocol = serviceProvider.GetService<IHubProtocol>();
+        [Fact]
+        public void WithConsoleLoggerRegistersConsoleLogger()
+        {
+            var connectionBuilder = new HubConnectionBuilder();
+            var mockLoggerFactory = new Mock<ILoggerFactory>();
+            connectionBuilder.WithLoggerFactory(mockLoggerFactory.Object);
+            connectionBuilder.WithConsoleLogger();
+            mockLoggerFactory.Verify(f => f.AddProvider(It.IsAny<ConsoleLoggerProvider>()), Times.Once);
+        }
 
-            Assert.IsType<MessagePackHubProtocol>(resolvedHubProtocol);
+        [Fact]
+        public void WithMsgHandlerRegistersGivenMessageHandler()
+        {
+            var messageHandler = new Func<HttpMessageHandler, HttpMessageHandler>(httpMessageHandler => default);
+
+            var connectionBuilder = new HubConnectionBuilder();
+            connectionBuilder.WithMessageHandler(messageHandler);
+            Assert.Same(messageHandler, connectionBuilder.GetMessageHandler());
+        }
+
+        [Theory]
+        [InlineData(TransportType.All)]
+        [InlineData(TransportType.WebSockets)]
+        [InlineData(TransportType.ServerSentEvents)]
+        [InlineData(TransportType.LongPolling)]
+        public void WithTransportRegistersGivenTransportType(TransportType transportType)
+        {
+            var connectionBuilder = new HubConnectionBuilder();
+            connectionBuilder.WithTransport(transportType);
+            Assert.Equal(transportType, connectionBuilder.GetTransport());
         }
     }
 }

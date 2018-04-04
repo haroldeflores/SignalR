@@ -14,18 +14,18 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
     {
         private readonly HttpClient _httpClient;
         private readonly HttpOptions _httpOptions;
-        private readonly HttpTransportType _requestedTransportType;
+        private readonly TransportType _requestedTransportType;
         private readonly ILoggerFactory _loggerFactory;
         private static volatile bool _websocketsSupported = true;
 
-        public DefaultTransportFactory(HttpTransportType requestedTransportType, ILoggerFactory loggerFactory, HttpClient httpClient, HttpOptions httpOptions)
+        public DefaultTransportFactory(TransportType requestedTransportType, ILoggerFactory loggerFactory, HttpClient httpClient, HttpOptions httpOptions)
         {
-            if (requestedTransportType <= 0 || requestedTransportType > HttpTransportType.All)
+            if (requestedTransportType <= 0 || requestedTransportType > TransportType.All)
             {
                 throw new ArgumentOutOfRangeException(nameof(requestedTransportType));
             }
 
-            if (httpClient == null && requestedTransportType != HttpTransportType.WebSockets)
+            if (httpClient == null && requestedTransportType != TransportType.WebSockets)
             {
                 throw new ArgumentNullException(nameof(httpClient));
             }
@@ -36,9 +36,9 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
             _httpOptions = httpOptions;
         }
 
-        public ITransport CreateTransport(HttpTransportType availableServerTransports)
+        public ITransport CreateTransport(TransportType availableServerTransports)
         {
-            if (_websocketsSupported && (availableServerTransports & HttpTransportType.WebSockets & _requestedTransportType) == HttpTransportType.WebSockets)
+            if (_websocketsSupported && (availableServerTransports & TransportType.WebSockets & _requestedTransportType) == TransportType.WebSockets)
             {
                 try
                 {
@@ -50,14 +50,14 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
                 }
             }
 
-            if ((availableServerTransports & HttpTransportType.ServerSentEvents & _requestedTransportType) == HttpTransportType.ServerSentEvents)
+            if ((availableServerTransports & TransportType.ServerSentEvents & _requestedTransportType) == TransportType.ServerSentEvents)
             {
-                return new ServerSentEventsTransport(_httpClient, _loggerFactory);
+                return new ServerSentEventsTransport(_httpClient, _httpOptions, _loggerFactory);
             }
 
-            if ((availableServerTransports & HttpTransportType.LongPolling & _requestedTransportType) == HttpTransportType.LongPolling)
+            if ((availableServerTransports & TransportType.LongPolling & _requestedTransportType) == TransportType.LongPolling)
             {
-                return new LongPollingTransport(_httpClient, _loggerFactory);
+                return new LongPollingTransport(_httpClient, _httpOptions, _loggerFactory);
             }
 
             throw new InvalidOperationException("No requested transports available on the server.");

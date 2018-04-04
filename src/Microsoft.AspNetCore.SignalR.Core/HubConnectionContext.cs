@@ -41,15 +41,10 @@ namespace Microsoft.AspNetCore.SignalR
 
         static HubConnectionContext()
         {
-            var memoryBufferWriter = MemoryBufferWriter.Get();
-            try
+            using (var memoryBufferWriter = new MemoryBufferWriter())
             {
                 HandshakeProtocol.WriteResponseMessage(HandshakeResponseMessage.Empty, memoryBufferWriter);
                 _successHandshakeResponseData = memoryBufferWriter.ToArray();
-            }
-            finally
-            {
-                MemoryBufferWriter.Return(memoryBufferWriter);
             }
         }
 
@@ -113,10 +108,9 @@ namespace Microsoft.AspNetCore.SignalR
                 // So that we don't serialize the HubMessage for every single connection
                 var buffer = message.WriteMessage(Protocol);
 
-                var output = _connectionContext.Transport.Output;
-                output.Write(buffer);
+                _connectionContext.Transport.Output.Write(buffer);
 
-                return output.FlushAsync();
+                return _connectionContext.Transport.Output.FlushAsync();
             }
             catch (Exception ex)
             {

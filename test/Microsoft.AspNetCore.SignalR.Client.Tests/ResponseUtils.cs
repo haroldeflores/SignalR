@@ -6,8 +6,9 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using Microsoft.AspNetCore.Connections;
-using Microsoft.AspNetCore.Http.Connections;
 using Newtonsoft.Json;
+
+using TransportType = Microsoft.AspNetCore.Http.Connections.TransportType;
 
 namespace Microsoft.AspNetCore.SignalR.Client.Tests
 {
@@ -37,31 +38,31 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         }
 
         public static string CreateNegotiationContent(string connectionId = "00000000-0000-0000-0000-000000000000",
-            HttpTransportType transportTypes = HttpTransportType.All)
+            TransportType transportTypes = TransportType.All)
         {
             var availableTransports = new List<object>();
 
-            if ((transportTypes & HttpTransportType.WebSockets) != 0)
+            if ((transportTypes & TransportType.WebSockets) != 0)
             {
                 availableTransports.Add(new
                 {
-                    transport = nameof(HttpTransportType.WebSockets),
+                    transport = nameof(TransportType.WebSockets),
                     transferFormats = new[] { nameof(TransferFormat.Text), nameof(TransferFormat.Binary) }
                 });
             }
-            if ((transportTypes & HttpTransportType.ServerSentEvents) != 0)
+            if ((transportTypes & TransportType.ServerSentEvents) != 0)
             {
                 availableTransports.Add(new
                 {
-                    transport = nameof(HttpTransportType.ServerSentEvents),
+                    transport = nameof(TransportType.ServerSentEvents),
                     transferFormats = new[] { nameof(TransferFormat.Text) }
                 });
             }
-            if ((transportTypes & HttpTransportType.LongPolling) != 0)
+            if ((transportTypes & TransportType.LongPolling) != 0)
             {
                 availableTransports.Add(new
                 {
-                    transport = nameof(HttpTransportType.LongPolling),
+                    transport = nameof(TransportType.LongPolling),
                     transferFormats = new[] { nameof(TransferFormat.Text), nameof(TransferFormat.Binary) }
                 });
             }

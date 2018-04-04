@@ -14,7 +14,6 @@ using Microsoft.AspNetCore.Http.Connections.Client;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
 using Microsoft.AspNetCore.SignalR.Tests;
 using Microsoft.AspNetCore.Testing.xunit;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Xunit;
@@ -43,36 +42,18 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
             _serverFixture = serverFixture;
         }
 
-        private HubConnection CreateHubConnection(
-            string path = null,
-            HttpTransportType? transportType = null,
-            IHubProtocol protocol = null,
-            ILoggerFactory loggerFactory = null)
-        {
-            var hubConnectionBuilder = new HubConnectionBuilder();
-            hubConnectionBuilder.WithHubProtocol(protocol);
-            hubConnectionBuilder.WithLoggerFactory(loggerFactory);
-            hubConnectionBuilder.WithConnectionFactory(GetHttpConnectionFactory(loggerFactory, path, transportType ?? HttpTransportType.All));
-
-            return hubConnectionBuilder.Build();
-        }
-
-        private Func<IConnection> GetHttpConnectionFactory(ILoggerFactory loggerFactory, string path, HttpTransportType transportType)
-        {
-            return () => new HttpConnection(new Uri(_serverFixture.Url + path), transportType, loggerFactory);
-        }
-
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task CheckFixedMessage(string protocolName, HttpTransportType transportType, string path)
+        public async Task CheckFixedMessage(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, $"{nameof(CheckFixedMessage)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
                 var connection = new HubConnectionBuilder()
+                    .WithUrl(_serverFixture.Url + path)
+                    .WithTransport(transportType)
                     .WithLoggerFactory(loggerFactory)
                     .WithHubProtocol(protocol)
-                    .WithUrl(_serverFixture.Url + path, transportType)
                     .Build();
 
                 try
@@ -97,13 +78,13 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task CanSendAndReceiveMessage(string protocolName, HttpTransportType transportType, string path)
+        public async Task CanSendAndReceiveMessage(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, $"{nameof(CanSendAndReceiveMessage)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
                 const string originalMessage = "SignalR";
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -126,13 +107,13 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task CanStopAndStartConnection(string protocolName, HttpTransportType transportType, string path)
+        public async Task CanStopAndStartConnection(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, LogLevel.Trace, $"{nameof(CanStopAndStartConnection)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
                 const string originalMessage = "SignalR";
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -157,7 +138,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task CanStartConnectionFromClosedEvent(string protocolName, HttpTransportType transportType, string path)
+        public async Task CanStartConnectionFromClosedEvent(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, LogLevel.Trace, $"{nameof(CanStartConnectionFromClosedEvent)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
@@ -165,7 +146,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
                 var logger = loggerFactory.CreateLogger<HubConnectionTests>();
                 const string originalMessage = "SignalR";
 
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, "/default", transportType), new JsonHubProtocol(), loggerFactory);
                 var restartTcs = new TaskCompletionSource<object>();
                 connection.Closed += async e =>
                 {
@@ -208,15 +189,21 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
             }
         }
 
+        private Func<IConnection> GetHttpConnectionFactory(ILoggerFactory loggerFactory, string path, TransportType transportType)
+        {
+            return () => new HttpConnection(new Uri(_serverFixture.Url + path), transportType, loggerFactory);
+        }
+
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task MethodsAreCaseInsensitive(string protocolName, HttpTransportType transportType, string path)
+        public async Task MethodsAreCaseInsensitive(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, $"{nameof(MethodsAreCaseInsensitive)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
                 const string originalMessage = "SignalR";
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var uriString = "http://test/" + path;
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -239,14 +226,14 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task CanInvokeClientMethodFromServer(string protocolName, HttpTransportType transportType, string path)
+        public async Task CanInvokeClientMethodFromServer(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, LogLevel.Trace, $"{nameof(CanInvokeClientMethodFromServer)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
                 const string originalMessage = "SignalR";
 
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -272,12 +259,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task InvokeNonExistantClientMethodFromServer(string protocolName, HttpTransportType transportType, string path)
+        public async Task InvokeNonExistantClientMethodFromServer(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, LogLevel.Trace, $"{nameof(InvokeNonExistantClientMethodFromServer)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 var closeTcs = new TaskCompletionSource<object>();
                 connection.Closed += e =>
                 {
@@ -312,12 +299,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task CanStreamClientMethodFromServer(string protocolName, HttpTransportType transportType, string path)
+        public async Task CanStreamClientMethodFromServer(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, LogLevel.Trace, $"{nameof(CanStreamClientMethodFromServer)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -341,12 +328,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task CanCloseStreamMethodEarly(string protocolName, HttpTransportType transportType, string path)
+        public async Task CanCloseStreamMethodEarly(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, $"{nameof(CanCloseStreamMethodEarly)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -381,12 +368,15 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task StreamDoesNotStartIfTokenAlreadyCanceled(string protocolName, HttpTransportType transportType, string path)
+        public async Task StreamDoesNotStartIfTokenAlreadyCanceled(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, LogLevel.Trace, $"{nameof(StreamDoesNotStartIfTokenAlreadyCanceled)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection =
+                    new HubConnection(
+                        GetHttpConnectionFactory(loggerFactory, path, transportType), protocol,
+                        loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -413,19 +403,19 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ExceptionFromStreamingSentToClient(string protocolName, HttpTransportType transportType, string path)
+        public async Task ExceptionFromStreamingSentToClient(string protocolName, TransportType transportType, string path)
         {
             var protocol = HubProtocols[protocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ExceptionFromStreamingSentToClient)}_{protocol.Name}_{transportType}_{path.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(path, transportType, protocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, path, transportType), protocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
                     var channel = await connection.StreamAsChannelAsync<int>("StreamException").OrTimeout();
 
                     var ex = await Assert.ThrowsAsync<HubException>(() => channel.ReadAllAsync().OrTimeout());
-                    Assert.Equal("An unexpected error occurred invoking 'StreamException' on the server. InvalidOperationException: Error occurred while streaming.", ex.Message);
+                    Assert.Equal("An unexpected error occurred invoking 'StreamException' on the server.", ex.Message);
                 }
                 catch (Exception ex)
                 {
@@ -441,12 +431,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionIfHubMethodCannotBeResolved(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionIfHubMethodCannotBeResolved(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionIfHubMethodCannotBeResolved)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -468,18 +458,18 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionOnHubMethodArgumentCountMismatch(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionOnHubMethodArgumentCountMismatch(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionOnHubMethodArgumentCountMismatch)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
 
                     var ex = await Assert.ThrowsAsync<HubException>(() => connection.InvokeAsync("Echo", "p1", 42)).OrTimeout();
-                    Assert.Equal("Failed to invoke 'Echo' due to an error on the server. InvalidDataException: Invocation provides 2 argument(s) but target expects 1.", ex.Message);
+                    Assert.Equal("Failed to invoke 'Echo' due to an error on the server.", ex.Message);
                 }
                 catch (Exception ex)
                 {
@@ -495,12 +485,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionOnHubMethodArgumentTypeMismatch(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionOnHubMethodArgumentTypeMismatch(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionOnHubMethodArgumentTypeMismatch)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -522,12 +512,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionIfStreamingHubMethodCannotBeResolved(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionIfStreamingHubMethodCannotBeResolved(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionIfStreamingHubMethodCannotBeResolved)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -550,20 +540,20 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionOnStreamingHubMethodArgumentCountMismatch(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionOnStreamingHubMethodArgumentCountMismatch(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionOnStreamingHubMethodArgumentCountMismatch)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
                 loggerFactory.AddConsole(LogLevel.Trace);
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
 
                     var channel = await connection.StreamAsChannelAsync<int>("Stream", 42, 42);
                     var ex = await Assert.ThrowsAsync<HubException>(() => channel.ReadAllAsync().OrTimeout());
-                    Assert.Equal("Failed to invoke 'Stream' due to an error on the server. InvalidDataException: Invocation provides 2 argument(s) but target expects 1.", ex.Message);
+                    Assert.Equal("Failed to invoke 'Stream' due to an error on the server.", ex.Message);
                 }
                 catch (Exception ex)
                 {
@@ -579,19 +569,19 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionOnStreamingHubMethodArgumentTypeMismatch(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionOnStreamingHubMethodArgumentTypeMismatch(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionOnStreamingHubMethodArgumentTypeMismatch)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
 
                     var channel = await connection.StreamAsChannelAsync<int>("Stream", "xyz");
                     var ex = await Assert.ThrowsAsync<HubException>(() => channel.ReadAllAsync().OrTimeout());
-                    Assert.Equal("Failed to invoke 'Stream' due to an error on the server. InvalidDataException: Error binding arguments. Make sure that the types of the provided values match the types of the hub method being invoked.", ex.Message);
+                    Assert.Equal("Failed to invoke 'Stream' due to an error on the server.", ex.Message);
                 }
                 catch (Exception ex)
                 {
@@ -607,12 +597,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionIfNonStreamMethodInvokedWithStreamAsync(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionIfNonStreamMethodInvokedWithStreamAsync(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionIfNonStreamMethodInvokedWithStreamAsync)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -634,12 +624,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionIfStreamMethodInvokedWithInvoke(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionIfStreamMethodInvokedWithInvoke(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionIfStreamMethodInvokedWithInvoke)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -661,12 +651,12 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(HubProtocolsAndTransportsAndHubPaths))]
-        public async Task ServerThrowsHubExceptionIfBuildingAsyncEnumeratorIsNotPossible(string hubProtocolName, HttpTransportType transportType, string hubPath)
+        public async Task ServerThrowsHubExceptionIfBuildingAsyncEnumeratorIsNotPossible(string hubProtocolName, TransportType transportType, string hubPath)
         {
             var hubProtocol = HubProtocols[hubProtocolName];
             using (StartLog(out var loggerFactory, $"{nameof(ServerThrowsHubExceptionIfBuildingAsyncEnumeratorIsNotPossible)}_{hubProtocol.Name}_{transportType}_{hubPath.TrimStart('/')}"))
             {
-                var connection = CreateHubConnection(hubPath, transportType, hubProtocol, loggerFactory);
+                var connection = new HubConnection(GetHttpConnectionFactory(loggerFactory, hubPath, transportType), hubProtocol, loggerFactory);
                 try
                 {
                     await connection.StartAsync().OrTimeout();
@@ -688,7 +678,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(TransportTypes))]
-        public async Task ClientCanUseJwtBearerTokenForAuthentication(HttpTransportType transportType)
+        public async Task ClientCanUseJwtBearerTokenForAuthentication(TransportType transportType)
         {
             using (StartLog(out var loggerFactory, $"{nameof(ClientCanUseJwtBearerTokenForAuthentication)}_{transportType}"))
             {
@@ -697,11 +687,10 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
                 var token = await httpResponse.Content.ReadAsStringAsync();
 
                 var hubConnection = new HubConnectionBuilder()
+                    .WithUrl(_serverFixture.Url + "/authorizedhub")
+                    .WithTransport(transportType)
                     .WithLoggerFactory(loggerFactory)
-                    .WithUrl(_serverFixture.Url + "/authorizedhub", transportType, options =>
-                    {
-                        options.AccessTokenFactory = () => token;
-                    })
+                    .WithAccessToken(() => token)
                     .Build();
                 try
                 {
@@ -723,17 +712,16 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(TransportTypes))]
-        public async Task ClientCanSendHeaders(HttpTransportType transportType)
+        public async Task ClientCanSendHeaders(TransportType transportType)
         {
             using (StartLog(out var loggerFactory, $"{nameof(ClientCanSendHeaders)}_{transportType}"))
             {
                 var hubConnection = new HubConnectionBuilder()
+                    .WithUrl(_serverFixture.Url + "/default")
+                    .WithTransport(transportType)
                     .WithLoggerFactory(loggerFactory)
-                    .WithUrl(_serverFixture.Url + "/default", transportType, options =>
-                    {
-                        options.Headers["X-test"] = "42";
-                        options.Headers["X-42"] = "test";
-                    })
+                    .WithHeader("X-test", "42")
+                    .WithHeader("X-42", "test")
                     .Build();
                 try
                 {
@@ -759,16 +747,15 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
         {
             using (StartLog(out var loggerFactory, $"{nameof(WebSocketOptionsAreApplied)}"))
             {
-                // System.Net has a HttpTransportType type which means we need to fully-qualify this rather than 'use' the namespace
+                // System.Net has a TransportType type which means we need to fully-qualify this rather than 'use' the namespace
                 var cookieJar = new System.Net.CookieContainer();
                 cookieJar.Add(new System.Net.Cookie("Foo", "Bar", "/", new Uri(_serverFixture.Url).Host));
 
                 var hubConnection = new HubConnectionBuilder()
+                    .WithUrl(_serverFixture.Url + "/default")
+                    .WithTransport(TransportType.WebSockets)
                     .WithLoggerFactory(loggerFactory)
-                    .WithUrl(_serverFixture.Url + "/default", HttpTransportType.WebSockets, options =>
-                    {
-                        options.WebSocketOptions = o => o.Cookies = cookieJar;
-                    })
+                    .WithWebSocketOptions(options => options.Cookies = cookieJar)
                     .Build();
                 try
                 {
@@ -790,13 +777,14 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
 
         [Theory]
         [MemberData(nameof(TransportTypes))]
-        public async Task CheckHttpConnectionFeatures(HttpTransportType transportType)
+        public async Task CheckHttpConnectionFeatures(TransportType transportType)
         {
             using (StartLog(out var loggerFactory, $"{nameof(CheckHttpConnectionFeatures)}_{transportType}"))
             {
                 var hubConnection = new HubConnectionBuilder()
+                    .WithUrl(_serverFixture.Url + "/default")
+                    .WithTransport(transportType)
                     .WithLoggerFactory(loggerFactory)
-                    .WithUrl(_serverFixture.Url + "/default", transportType)
                     .Build();
                 try
                 {
@@ -831,16 +819,16 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
             using (StartLog(out var loggerFactory))
             {
                 var hubConnection = new HubConnectionBuilder()
-                    .WithLoggerFactory(loggerFactory)
-                    .WithHubProtocol(new MessagePackHubProtocol())
                     .WithUrl(_serverFixture.Url + "/default-nowebsockets")
+                    .WithHubProtocol(new MessagePackHubProtocol())
+                    .WithLoggerFactory(loggerFactory)
                     .Build();
                 try
                 {
                     await hubConnection.StartAsync().OrTimeout();
 
-                    var transport = await hubConnection.InvokeAsync<HttpTransportType>(nameof(TestHub.GetActiveTransportName)).OrTimeout();
-                    Assert.Equal(HttpTransportType.LongPolling, transport);
+                    var transport = await hubConnection.InvokeAsync<TransportType>(nameof(TestHub.GetActiveTransportName)).OrTimeout();
+                    Assert.Equal(TransportType.LongPolling, transport);
                 }
                 catch (Exception ex)
                 {
@@ -860,11 +848,11 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
             {
                 foreach (var protocol in HubProtocols)
                 {
-                    foreach (var transport in TransportTypes().SelectMany(t => t).Cast<HttpTransportType>())
+                    foreach (var transport in TransportTypes().SelectMany(t => t).Cast<TransportType>())
                     {
                         foreach (var hubPath in HubPaths)
                         {
-                            if (!(protocol.Value is MessagePackHubProtocol) || transport != HttpTransportType.ServerSentEvents)
+                            if (!(protocol.Value is MessagePackHubProtocol) || transport != TransportType.ServerSentEvents)
                             {
                                 yield return new object[] { protocol.Key, transport, hubPath };
                             }
@@ -888,10 +876,10 @@ namespace Microsoft.AspNetCore.SignalR.Client.FunctionalTests
         {
             if (TestHelpers.IsWebSocketsSupported())
             {
-                yield return new object[] { HttpTransportType.WebSockets };
+                yield return new object[] { TransportType.WebSockets };
             }
-            yield return new object[] { HttpTransportType.ServerSentEvents };
-            yield return new object[] { HttpTransportType.LongPolling };
+            yield return new object[] { TransportType.ServerSentEvents };
+            yield return new object[] { TransportType.LongPolling };
         }
     }
 }

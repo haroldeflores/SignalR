@@ -15,21 +15,21 @@ namespace Microsoft.AspNetCore.SignalR.Tests
     public class DefaultTransportFactoryTests
     {
         [Theory]
-        [InlineData((HttpTransportType)0)]
-        [InlineData(HttpTransportType.All + 1)]
-        public void DefaultTransportFactoryCannotBeCreatedWithInvalidTransportType(HttpTransportType transportType)
+        [InlineData((TransportType)0)]
+        [InlineData(TransportType.All + 1)]
+        public void DefaultTransportFactoryCannotBeCreatedWithInvalidTransportType(TransportType transportType)
         {
             Assert.Throws<ArgumentOutOfRangeException>(
                 () => new DefaultTransportFactory(transportType, new LoggerFactory(), new HttpClient(), httpOptions: null));
         }
 
         [Theory]
-        [InlineData(HttpTransportType.All)]
-        [InlineData(HttpTransportType.LongPolling)]
-        [InlineData(HttpTransportType.ServerSentEvents)]
-        [InlineData(HttpTransportType.LongPolling | HttpTransportType.WebSockets)]
-        [InlineData(HttpTransportType.ServerSentEvents | HttpTransportType.WebSockets)]
-        public void DefaultTransportFactoryCannotBeCreatedWithoutHttpClient(HttpTransportType transportType)
+        [InlineData(TransportType.All)]
+        [InlineData(TransportType.LongPolling)]
+        [InlineData(TransportType.ServerSentEvents)]
+        [InlineData(TransportType.LongPolling | TransportType.WebSockets)]
+        [InlineData(TransportType.ServerSentEvents | TransportType.WebSockets)]
+        public void DefaultTransportFactoryCannotBeCreatedWithoutHttpClient(TransportType transportType)
         {
             var exception = Assert.Throws<ArgumentNullException>(
                 () => new DefaultTransportFactory(transportType, new LoggerFactory(), httpClient: null, httpOptions: null));
@@ -40,27 +40,27 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         [Fact]
         public void DefaultTransportFactoryCanBeCreatedWithoutHttpClientIfWebSocketsTransportRequestedExplicitly()
         {
-            new DefaultTransportFactory(HttpTransportType.WebSockets, new LoggerFactory(), httpClient: null, httpOptions: null);
+            new DefaultTransportFactory(TransportType.WebSockets, new LoggerFactory(), httpClient: null, httpOptions: null);
         }
 
         [ConditionalTheory]
-        [InlineData(HttpTransportType.WebSockets, typeof(WebSocketsTransport))]
-        [InlineData(HttpTransportType.ServerSentEvents, typeof(ServerSentEventsTransport))]
-        [InlineData(HttpTransportType.LongPolling, typeof(LongPollingTransport))]
+        [InlineData(TransportType.WebSockets, typeof(WebSocketsTransport))]
+        [InlineData(TransportType.ServerSentEvents, typeof(ServerSentEventsTransport))]
+        [InlineData(TransportType.LongPolling, typeof(LongPollingTransport))]
         [WebSocketsSupportedCondition]
-        public void DefaultTransportFactoryCreatesRequestedTransportIfAvailable(HttpTransportType requestedTransport, Type expectedTransportType)
+        public void DefaultTransportFactoryCreatesRequestedTransportIfAvailable(TransportType requestedTransport, Type expectedTransportType)
         {
             var transportFactory = new DefaultTransportFactory(requestedTransport, loggerFactory: null, httpClient: new HttpClient(), httpOptions: null);
             Assert.IsType(expectedTransportType,
-                transportFactory.CreateTransport(HttpTransportType.All));
+                transportFactory.CreateTransport(TransportType.All));
         }
 
         [Theory]
-        [InlineData(HttpTransportType.WebSockets)]
-        [InlineData(HttpTransportType.ServerSentEvents)]
-        [InlineData(HttpTransportType.LongPolling)]
-        [InlineData(HttpTransportType.All)]
-        public void DefaultTransportFactoryThrowsIfItCannotCreateRequestedTransport(HttpTransportType requestedTransport)
+        [InlineData(TransportType.WebSockets)]
+        [InlineData(TransportType.ServerSentEvents)]
+        [InlineData(TransportType.LongPolling)]
+        [InlineData(TransportType.All)]
+        public void DefaultTransportFactoryThrowsIfItCannotCreateRequestedTransport(TransportType requestedTransport)
         {
             var transportFactory =
                 new DefaultTransportFactory(requestedTransport, loggerFactory: null, httpClient: new HttpClient(), httpOptions: null);
@@ -75,34 +75,34 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         public void DefaultTransportFactoryCreatesWebSocketsTransportIfAvailable()
         {
             Assert.IsType<WebSocketsTransport>(
-                new DefaultTransportFactory(HttpTransportType.All, loggerFactory: null, httpClient: new HttpClient(), httpOptions: null)
-                    .CreateTransport(HttpTransportType.All));
+                new DefaultTransportFactory(TransportType.All, loggerFactory: null, httpClient: new HttpClient(), httpOptions: null)
+                    .CreateTransport(TransportType.All));
         }
 
         [Theory]
-        [InlineData(HttpTransportType.All, typeof(ServerSentEventsTransport))]
-        [InlineData(HttpTransportType.ServerSentEvents, typeof(ServerSentEventsTransport))]
-        [InlineData(HttpTransportType.LongPolling, typeof(LongPollingTransport))]
-        public void DefaultTransportFactoryCreatesRequestedTransportIfAvailable_Win7(HttpTransportType requestedTransport, Type expectedTransportType)
+        [InlineData(TransportType.All, typeof(ServerSentEventsTransport))]
+        [InlineData(TransportType.ServerSentEvents, typeof(ServerSentEventsTransport))]
+        [InlineData(TransportType.LongPolling, typeof(LongPollingTransport))]
+        public void DefaultTransportFactoryCreatesRequestedTransportIfAvailable_Win7(TransportType requestedTransport, Type expectedTransportType)
         {
             if (!TestHelpers.IsWebSocketsSupported())
             {
                 var transportFactory = new DefaultTransportFactory(requestedTransport, loggerFactory: null, httpClient: new HttpClient(), httpOptions: null);
                 Assert.IsType(expectedTransportType,
-                    transportFactory.CreateTransport(HttpTransportType.All));
+                    transportFactory.CreateTransport(TransportType.All));
             }
         }
 
         [Theory]
-        [InlineData(HttpTransportType.WebSockets)]
-        public void DefaultTransportFactoryThrowsIfItCannotCreateRequestedTransport_Win7(HttpTransportType requestedTransport)
+        [InlineData(TransportType.WebSockets)]
+        public void DefaultTransportFactoryThrowsIfItCannotCreateRequestedTransport_Win7(TransportType requestedTransport)
         {
             if (!TestHelpers.IsWebSocketsSupported())
             {
                 var transportFactory =
                     new DefaultTransportFactory(requestedTransport, loggerFactory: null, httpClient: new HttpClient(), httpOptions: null);
                 var ex = Assert.Throws<InvalidOperationException>(
-                    () => transportFactory.CreateTransport(HttpTransportType.All));
+                    () => transportFactory.CreateTransport(TransportType.All));
 
                 Assert.Equal("No requested transports available on the server.", ex.Message);
             }

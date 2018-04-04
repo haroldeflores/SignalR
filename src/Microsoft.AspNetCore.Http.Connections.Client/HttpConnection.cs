@@ -37,7 +37,7 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
         private ITransport _transport;
         private readonly ITransportFactory _transportFactory;
         private string _connectionId;
-        private readonly HttpTransportType _requestedTransportType = HttpTransportType.All;
+        private readonly TransportType _requestedTransportType = TransportType.All;
         private readonly ConnectionLogScope _logScope;
         private readonly IDisposable _scopeDisposable;
         private readonly ILoggerFactory _loggerFactory;
@@ -60,25 +60,25 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
         public IFeatureCollection Features { get; } = new FeatureCollection();
 
         public HttpConnection(Uri url)
-            : this(url, HttpTransportType.All)
+            : this(url, TransportType.All)
         { }
 
-        public HttpConnection(Uri url, HttpTransportType transportType)
+        public HttpConnection(Uri url, TransportType transportType)
             : this(url, transportType, loggerFactory: null)
         {
         }
 
         public HttpConnection(Uri url, ILoggerFactory loggerFactory)
-            : this(url, HttpTransportType.All, loggerFactory, httpOptions: null)
+            : this(url, TransportType.All, loggerFactory, httpOptions: null)
         {
         }
 
-        public HttpConnection(Uri url, HttpTransportType transportType, ILoggerFactory loggerFactory)
+        public HttpConnection(Uri url, TransportType transportType, ILoggerFactory loggerFactory)
             : this(url, transportType, loggerFactory, httpOptions: null)
         {
         }
 
-        public HttpConnection(Uri url, HttpTransportType transportType, ILoggerFactory loggerFactory, HttpOptions httpOptions)
+        public HttpConnection(Uri url, TransportType transportType, ILoggerFactory loggerFactory, HttpOptions httpOptions)
         {
             Url = url ?? throw new ArgumentNullException(nameof(url));
             _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
@@ -87,7 +87,7 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
             _httpOptions = httpOptions;
 
             _requestedTransportType = transportType;
-            if (_requestedTransportType != HttpTransportType.WebSockets)
+            if (_requestedTransportType != TransportType.WebSockets)
             {
                 _httpClient = CreateHttpClient();
             }
@@ -205,7 +205,7 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
 
         private async Task SelectAndStartTransport(TransferFormat transferFormat)
         {
-            if (_requestedTransportType == HttpTransportType.WebSockets)
+            if (_requestedTransportType == TransportType.WebSockets)
             {
                 Log.StartingTransport(_logger, _requestedTransportType, Url);
                 await StartTransport(Url, _requestedTransportType, transferFormat);
@@ -224,13 +224,13 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
 
                 foreach (var transport in negotiationResponse.AvailableTransports)
                 {
-                    if (!Enum.TryParse<HttpTransportType>(transport.Transport, out var transportType))
+                    if (!Enum.TryParse<TransportType>(transport.Transport, out var transportType))
                     {
                         Log.TransportNotSupported(_logger, transport.Transport);
                         continue;
                     }
 
-                    if (transportType == HttpTransportType.WebSockets && !IsWebSocketsSupported())
+                    if (transportType == TransportType.WebSockets && !IsWebSocketsSupported())
                     {
                         Log.WebSocketsNotSupportedByOperatingSystem(_logger);
                         continue;
@@ -293,6 +293,7 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
                 {
                     // Corefx changed the default version and High Sierra curlhandler tries to upgrade request
                     request.Version = new Version(1, 1);
+                    SendUtils.PrepareHttpRequest(request, _httpOptions);
 
                     // ResponseHeadersRead instructs SendAsync to return once headers are read
                     // rather than buffer the entire response. This gives a small perf boost.
@@ -328,7 +329,7 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
             return Utils.AppendQueryString(url, "id=" + connectionId);
         }
 
-        private async Task StartTransport(Uri connectUrl, HttpTransportType transportType, TransferFormat transferFormat)
+        private async Task StartTransport(Uri connectUrl, TransportType transportType, TransferFormat transferFormat)
         {
             // Create the pipe pair (Application's writer is connected to Transport's reader, and vice versa)
             var options = new PipeOptions(writerScheduler: PipeScheduler.ThreadPool, readerScheduler: PipeScheduler.ThreadPool, useSynchronizationContext: false, pauseWriterThreshold: 0, resumeWriterThreshold: 0);
@@ -345,12 +346,6 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
             catch (Exception ex)
             {
                 Log.ErrorStartingTransport(_logger, transport, ex);
-
-                // Clean up pipes and null out transport when we fail to start.
-                pair.Transport.Input.Complete();
-                pair.Transport.Output.Complete();
-                pair.Application.Input.Complete();
-                pair.Application.Output.Complete();
                 _transport = null;
                 throw;
             }
@@ -391,12 +386,12 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
                 }
 
                 httpMessageHandler = httpClientHandler;
-                if (_httpOptions.HttpMessageHandlerFactory != null)
+                if (_httpOptions.HttpMessageHandler != null)
                 {
-                    httpMessageHandler = _httpOptions.HttpMessageHandlerFactory(httpClientHandler);
+                    httpMessageHandler = _httpOptions.HttpMessageHandler(httpClientHandler);
                     if (httpMessageHandler == null)
                     {
-                        throw new InvalidOperationException("Configured HttpMessageHandlerFactory did not return a value.");
+                        throw new InvalidOperationException("Configured HttpMessageHandler did not return a value.");
                     }
                 }
             }
@@ -406,27 +401,6 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
 
             var httpClient = new HttpClient(httpMessageHandler);
             httpClient.Timeout = HttpClientTimeout;
-
-            // Start with the user agent header
-            httpClient.DefaultRequestHeaders.UserAgent.Add(Constants.UserAgentHeader);
-
-            if (_httpOptions != null)
-            {
-                // Apply any headers configured on the HttpOptions
-                if (_httpOptions.Headers != null)
-                {
-                    foreach (var header in _httpOptions.Headers)
-                    {
-                        httpClient.DefaultRequestHeaders.Add(header.Key, header.Value);
-                    }
-                }
-
-                // Apply the authorization header
-                if (_httpOptions.AccessTokenFactory != null)
-                {
-                    httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {_httpOptions.AccessTokenFactory()}");
-                }
-            }
 
             return httpClient;
         }

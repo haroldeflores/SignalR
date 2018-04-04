@@ -7,7 +7,6 @@ using System.Net.Http;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
-using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Http.Connections.Client;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,6 +14,9 @@ using Microsoft.Extensions.Logging.Testing;
 using Moq;
 using Xunit;
 using Xunit.Abstractions;
+
+// This is needed because there's a System.Net.TransportType in net461 (it's internal in netcoreapp).
+using TransportType = Microsoft.AspNetCore.Http.Connections.TransportType;
 
 namespace Microsoft.AspNetCore.SignalR.Client.Tests
 {
@@ -39,9 +41,9 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         }
 
         [Theory]
-        [InlineData((HttpTransportType)0)]
-        [InlineData(HttpTransportType.All + 1)]
-        public void CannotStartConnectionWithInvalidTransportType(HttpTransportType requestedTransportType)
+        [InlineData((TransportType)0)]
+        [InlineData(TransportType.All + 1)]
+        public void CannotStartConnectionWithInvalidTransportType(TransportType requestedTransportType)
         {
             Assert.Throws<ArgumentOutOfRangeException>(
                 () => new HttpConnection(new Uri("http://fakeuri.org/"), requestedTransportType));
@@ -63,7 +65,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
             HttpClientHandler httpClientHandler = null;
 
             var httpOptions = new HttpOptions();
-            httpOptions.HttpMessageHandlerFactory = inner =>
+            httpOptions.HttpMessageHandler = inner =>
             {
                 httpClientHandler = (HttpClientHandler)inner;
                 return testHttpHandler;
@@ -99,7 +101,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
             testHttpHandler.OnNegotiate((request, cancellationToken) => ResponseUtils.CreateResponse(HttpStatusCode.BadGateway));
 
             var httpOptions = new HttpOptions();
-            httpOptions.HttpMessageHandlerFactory = inner => testHttpHandler;
+            httpOptions.HttpMessageHandler = inner => testHttpHandler;
 
             const string loggerName = "Microsoft.AspNetCore.Http.Connections.Client.Internal.LoggingHttpMessageHandler";
             var testSink = new TestSink();

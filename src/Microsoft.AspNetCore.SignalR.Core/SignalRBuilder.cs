@@ -9,9 +9,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Microsoft.AspNetCore.SignalR
 {
-    public class SignalRServerBuilder : ISignalRServerBuilder
+    public class SignalRBuilder : ISignalRBuilder
     {
-        public SignalRServerBuilder(IServiceCollection services)
+        public SignalRBuilder(IServiceCollection services)
         {
             Services = services;
         }

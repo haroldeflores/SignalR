@@ -48,7 +48,7 @@ class WebDriverReporter implements jasmine.CustomReporter {
 
     public specDone(result: jasmine.CustomReporterResult): void {
         this.concurrentSpecCount -= 1;
-        const testLog = TestLogger.saveLogsAndReset(result.fullName);
+        const messages = TestLogger.getMessagesAndReset();
         if (result.status === "disabled") {
             return;
         } else if (result.status === "failed") {
@@ -74,9 +74,9 @@ class WebDriverReporter implements jasmine.CustomReporter {
             }
 
             // Report log messages
-            if (testLog.messages.length > 0) {
+            if (messages.length > 0) {
                 this.taplog("    - logs: ");
-                for (const [level, message] of testLog.messages) {
+                for (const [level, message] of messages) {
                     this.taplog(`      - level: ${LogLevel[level]}`);
                     this.taplog(`        message: ${message}`);
                 }

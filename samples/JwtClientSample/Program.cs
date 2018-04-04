@@ -16,9 +16,9 @@ namespace JwtClientSample
         {
             var app = new Program();
             await Task.WhenAll(
-                app.RunConnection(HttpTransportType.WebSockets),
-                app.RunConnection(HttpTransportType.ServerSentEvents),
-                app.RunConnection(HttpTransportType.LongPolling));
+                app.RunConnection(TransportType.WebSockets),
+                app.RunConnection(TransportType.ServerSentEvents),
+                app.RunConnection(TransportType.LongPolling));
         }
 
         private const string ServerUrl = "http://localhost:54543";
@@ -26,17 +26,15 @@ namespace JwtClientSample
         private readonly ConcurrentDictionary<string, string> _tokens = new ConcurrentDictionary<string, string>();
         private readonly Random _random = new Random();
 
-        private async Task RunConnection(HttpTransportType transportType)
+        private async Task RunConnection(TransportType transportType)
         {
-            var userId = "C#" + transportType;
+            var userId = "C#" + transportType.ToString();
             _tokens[userId] = await GetJwtToken(userId);
 
             var hubConnection = new HubConnectionBuilder()
-                .WithUrl(ServerUrl + "/broadcast", options =>
-                {
-                    options.Transport = transportType;
-                    options.AccessTokenFactory = () => _tokens[userId];
-                })
+                .WithUrl(ServerUrl + "/broadcast")
+                .WithTransport(transportType)
+                .WithAccessToken(() => _tokens[userId])
                 .Build();
 
             var closedTcs = new TaskCompletionSource<object>();
@@ -58,7 +56,7 @@ namespace JwtClientSample
                     if (ticks % 15 == 0)
                     {
                         // no need to refresh the token for websockets
-                        if (transportType != HttpTransportType.WebSockets)
+                        if (transportType != TransportType.WebSockets)
                         {
                             _tokens[userId] = await GetJwtToken(userId);
                             Console.WriteLine($"[{userId}] Token refreshed");

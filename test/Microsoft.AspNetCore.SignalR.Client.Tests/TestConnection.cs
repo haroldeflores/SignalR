@@ -75,15 +75,10 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         {
             var s = await ReadSentTextMessageAsync();
 
-            var output = MemoryBufferWriter.Get();
-            try
+            using (var output = new MemoryBufferWriter())
             {
                 HandshakeProtocol.WriteResponseMessage(HandshakeResponseMessage.Empty, output);
                 await Application.Output.WriteAsync(output.ToArray());
-            }
-            finally
-            {
-                MemoryBufferWriter.Return(output);
             }
 
             return s;

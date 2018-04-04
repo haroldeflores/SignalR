@@ -2,75 +2,72 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.SignalR.Internal.Protocol;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
+using Newtonsoft.Json;
 
 namespace Microsoft.AspNetCore.SignalR.Client
 {
     public class HubConnectionBuilder : IHubConnectionBuilder
     {
-        private bool _hubConnectionBuilt;
+        private readonly Dictionary<KeyValuePair<string, Type>, object> _settings = new Dictionary<KeyValuePair<string, Type>, object>();
+        private Func<IConnection> _connectionFactoryDelegate;
 
-        public IServiceCollection Services { get; }
+        public void ConfigureConnectionFactory(Func<IConnection> connectionFactoryDelegate) =>
+            _connectionFactoryDelegate = connectionFactoryDelegate;
 
-        public HubConnectionBuilder()
+        public void AddSetting<T>(string name, T value)
         {
-            Services = new ServiceCollection();
-            Services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
-            Services.AddSingleton<IHubProtocol, JsonHubProtocol>();
-            Services.AddSingleton<HubConnection>();
+            _settings[new KeyValuePair<string, Type>(name, typeof(T))] = value;
+        }
+
+        public bool TryGetSetting<T>(string name, out T value)
+        {
+            value = default;
+            if (!_settings.TryGetValue(new KeyValuePair<string, Type>(name, typeof(T)), out var setting))
+            {
+                return false;
+            }
+
+            value = (T)setting;
+            return true;
         }
 
         public HubConnection Build()
         {
-            // Build can only be used once
-            if (_hubConnectionBuilt)
+            if (_connectionFactoryDelegate == null)
             {
-                throw new InvalidOperationException("HubConnectionBuilder allows creation only of a single instance of HubConnection.");
+                throw new InvalidOperationException("Cannot create IConnection instance. The connection factory was not configured.");
             }
 
-            _hubConnectionBuilt = true;
+            IHubConnectionBuilder builder = this;
 
-            // The service provider is disposed by the HubConnection
-            var serviceProvider = Services.BuildServiceProvider();
+            var loggerFactory = builder.GetLoggerFactory();
+            var hubProtocol = builder.GetHubProtocol();
 
-            var connectionFactory = serviceProvider.GetService<Func<IConnection>>();
-            if (connectionFactory == null)
-            {
-                throw new InvalidOperationException("Cannot create HubConnection instance. A connection was not configured.");
-            }
-
-            return serviceProvider.GetService<HubConnection>();
+            return new HubConnection(_connectionFactoryDelegate, hubProtocol ?? new JsonHubProtocol(), loggerFactory);
         }
 
-        // Prevents from being displayed in intellisense
         [EditorBrowsable(EditorBrowsableState.Never)]
         public override int GetHashCode()
         {
             return base.GetHashCode();
         }
 
-        // Prevents from being displayed in intellisense
         [EditorBrowsable(EditorBrowsableState.Never)]
         public override bool Equals(object obj)
         {
             return base.Equals(obj);
         }
 
-        // Prevents from being displayed in intellisense
         [EditorBrowsable(EditorBrowsableState.Never)]
         public override string ToString()
         {
             return base.ToString();
         }
 
-        // Prevents from being displayed in intellisense
         [EditorBrowsable(EditorBrowsableState.Never)]
         public new Type GetType()
         {
