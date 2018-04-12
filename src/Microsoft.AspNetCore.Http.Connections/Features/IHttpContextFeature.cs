@@ -12,9 +12,4 @@ namespace Microsoft.AspNetCore.Http.Connections.Features
     {
         HttpContext HttpContext { get; set; }
     }
-
-    public class HttpContextFeature : IHttpContextFeature
-    {
-        public HttpContext HttpContext { get; set; }
-    }
 }
