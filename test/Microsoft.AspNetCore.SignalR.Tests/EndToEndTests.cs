@@ -34,15 +34,19 @@ namespace Microsoft.AspNetCore.SignalR.Tests
     }
 
     [Collection(EndToEndTestsCollection.Name)]
-    public class EndToEndTests : VerifiableLoggedTest
+    public class EndToEndTests : VerifiableServerLoggedTest
     {
         private readonly ServerFixture<Startup> _serverFixture;
 
-        public EndToEndTests(ServerFixture<Startup> serverFixture, ITestOutputHelper output) : base(output)
+        public EndToEndTests(ServerFixture<Startup> serverFixture, ITestOutputHelper output) : base(serverFixture, output)
         {
             if (serverFixture == null)
             {
                 throw new ArgumentNullException(nameof(serverFixture));
+            }
+            if (output == null)
+            {
+                throw new ArgumentNullException(nameof(output));
             }
 
             _serverFixture = serverFixture;
@@ -76,7 +80,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         [MemberData(nameof(TransportTypes))]
         public async Task CanStartAndStopConnectionUsingGivenTransport(HttpTransportType transportType)
         {
-            using (StartVerifableLog(out var loggerFactory, testName: $"CanStartAndStopConnectionUsingGivenTransport_{transportType}"))
+            using (StartVerifableLog(out var loggerFactory))
             {
                 var url = _serverFixture.Url + "/echo";
                 var connection = new HttpConnection(new Uri(url), transportType, loggerFactory);
