@@ -19,12 +19,12 @@
     <script src="utils.js"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
-            let transportType = signalR.HttpTransportType[getParameterByName('transport')] || signalR.HttpTransportType.WebSockets;
+            let transportType = signalR.TransportType[getParameterByName('transport')] || signalR.TransportType.WebSockets;
 
-            document.getElementById('transportName').innerHTML = signalR.HttpTransportType[transportType];
+            document.getElementById('transportName').innerHTML = signalR.TransportType[transportType];
 
             let url = 'http://' + document.location.host + '/chat';
-            let connection = new signalR.HttpConnection(url, { transport: transportType, logger: signalR.LogLevel.Trace });
+            let connection = new signalR.HttpConnection(url, { transport: transportType, logger: new signalR.ConsoleLogger(signalR.LogLevel.Trace) });
 
             connection.onreceive = function (data) {
                 let child = document.createElement('li');

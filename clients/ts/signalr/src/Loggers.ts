@@ -4,10 +4,51 @@
 import { ILogger, LogLevel } from "./ILogger";
 
 export class NullLogger implements ILogger {
-    public static instance: ILogger = new NullLogger();
+    public log(logLevel: LogLevel, message: string): void {
+    }
+}
 
-    private constructor() {}
+export class ConsoleLogger implements ILogger {
+    private readonly minimumLogLevel: LogLevel;
+
+    constructor(minimumLogLevel: LogLevel) {
+        this.minimumLogLevel = minimumLogLevel;
+    }
 
     public log(logLevel: LogLevel, message: string): void {
+        if (logLevel >= this.minimumLogLevel) {
+            switch (logLevel) {
+                case LogLevel.Error:
+                    console.error(`${LogLevel[logLevel]}: ${message}`);
+                    break;
+                case LogLevel.Warning:
+                    console.warn(`${LogLevel[logLevel]}: ${message}`);
+                    break;
+                case LogLevel.Information:
+                    console.info(`${LogLevel[logLevel]}: ${message}`);
+                    break;
+                default:
+                    console.log(`${LogLevel[logLevel]}: ${message}`);
+                    break;
+            }
+        }
+    }
+}
+
+export class LoggerFactory {
+    public static createLogger(logging?: ILogger | LogLevel) {
+        if (logging === undefined) {
+            return new ConsoleLogger(LogLevel.Information);
+        }
+
+        if (logging === null) {
+            return new NullLogger();
+        }
+
+        if ((logging as ILogger).log) {
+            return logging as ILogger;
+        }
+
+        return new ConsoleLogger(logging as LogLevel);
     }
 }

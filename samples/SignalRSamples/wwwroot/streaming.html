@@ -37,11 +37,12 @@
             let connectButton = document.getElementById('connectButton');
             let disconnectButton = document.getElementById('disconnectButton');
 
-            let transportType = signalR.HttpTransportType[getParameterByName('transport')] || signalR.HttpTransportType.WebSockets;
+            let logger = new signalR.ConsoleLogger(signalR.LogLevel.Trace);
+            let transportType = signalR.TransportType[getParameterByName('transport')] || signalR.TransportType.WebSockets;
 
             let invocationCounter = 0;
 
-            document.getElementById('transportName').innerHTML = signalR.HttpTransportType[transportType];
+            document.getElementById('transportName').innerHTML = signalR.TransportType[transportType];
             let connection = null;
 
             click('clearButton', function () {
@@ -53,7 +54,7 @@
             });
 
             click('connectButton', function () {
-                connection = new signalR.HubConnection('/streaming', { transport: transportType, logger: signalR.LogLevel.Trace });
+                connection = new signalR.HubConnection('/streaming', { transport: transportType, logger: logger });
 
                 connection.onclose(function () {
                     channelButton.disabled = true;
@@ -75,11 +76,11 @@
             });
 
             click('observableButton', function () {
-                run('ObservableCounter');
+                run('ObservableCounter')
             });
 
             click('channelButton', function () {
-                run('ChannelCounter');
+                run('ChannelCounter')
             });
 
             function run(method) {

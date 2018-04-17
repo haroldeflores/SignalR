@@ -22,7 +22,7 @@ export class JsonHubProtocol implements IHubProtocol {
         }
 
         if (logger === null) {
-            logger = NullLogger.instance;
+            logger = new NullLogger();
         }
 
         // Parse the messages
