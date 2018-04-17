@@ -12,13 +12,15 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http.Connections.Client.Internal;
+using Microsoft.AspNetCore.Http.Connections.Features;
+using Microsoft.AspNetCore.Http.Connections.Internal;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Microsoft.AspNetCore.Http.Connections.Client
 {
-    public partial class HttpConnection : ConnectionContext, IConnectionInherentKeepAliveFeature
+    public partial class HttpConnection : ConnectionContext
     {
         private static readonly TimeSpan HttpClientTimeout = TimeSpan.FromSeconds(120);
 #if !NETCOREAPP2_1
@@ -30,7 +32,6 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
         private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
         private bool _started;
         private bool _disposed;
-        private bool _hasInherentKeepAlive;
 
         private readonly HttpClient _httpClient;
         private readonly HttpConnectionOptions _httpConnectionOptions;
@@ -58,8 +59,6 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
         public override IFeatureCollection Features { get; } = new FeatureCollection();
         public override string ConnectionId { get; set; }
         public override IDictionary<object, object> Items { get; set; } = new ConnectionItems();
-
-        bool IConnectionInherentKeepAliveFeature.HasInherentKeepAlive => _hasInherentKeepAlive;
 
         public HttpConnection(Uri url)
             : this(url, HttpTransports.All)
@@ -104,8 +103,6 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
             _transportFactory = new DefaultTransportFactory(httpConnectionOptions.Transports, _loggerFactory, _httpClient, httpConnectionOptions);
             _logScope = new ConnectionLogScope();
             _scopeDisposable = _logger.BeginScope(_logScope);
-
-            Features.Set<IConnectionInherentKeepAliveFeature>(this);
         }
 
         // Used by unit tests
@@ -351,8 +348,11 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
                 throw;
             }
 
-            // Disable keep alives for long polling
-            _hasInherentKeepAlive = transportType == HttpTransportType.LongPolling;
+            if (transportType == HttpTransportType.LongPolling)
+            {
+                // Disable keep alives for long polling
+                Features.Set<IConnectionInherentKeepAliveFeature>(new ConnectionInherentKeepAliveFeature(_httpClient.Timeout));
+            }
 
             // We successfully started, set the transport properties (we don't want to set these until the transport is definitely running).
             _transport = transport;

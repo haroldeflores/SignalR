@@ -24,9 +24,9 @@ namespace Microsoft.AspNetCore.SignalR.Internal
 
         public IClientProxy All => _hubClients.All;
 
-        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds)
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedIds)
         {
-            return _hubClients.AllExcept(excludedConnectionIds);
+            return _hubClients.AllExcept(excludedIds);
         }
 
         public IClientProxy Client(string connectionId)
@@ -49,9 +49,9 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             return _hubClients.GroupExcept(groupName, _currentConnectionId);
         }
 
-        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds)
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludeIds)
         {
-            return _hubClients.GroupExcept(groupName, excludedConnectionIds);
+            return _hubClients.GroupExcept(groupName, excludeIds);
         }
 
         public IClientProxy User(string userId)

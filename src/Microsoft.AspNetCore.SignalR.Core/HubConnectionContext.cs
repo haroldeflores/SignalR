@@ -52,8 +52,7 @@ namespace Microsoft.AspNetCore.SignalR
 
         public virtual IDictionary<object, object> Items => _connectionContext.Items;
 
-        // Used by HubConnectionHandler
-        internal PipeReader Input => _connectionContext.Transport.Input;
+        public virtual PipeReader Input => _connectionContext.Transport.Input;
 
         public string UserIdentifier { get; set; }
 
@@ -339,8 +338,7 @@ namespace Microsoft.AspNetCore.SignalR
 
                                     UserIdentifier = userIdProvider.GetUserId(this);
 
-                                    // != true needed because it could be null (which we treat as false)
-                                    if (Features.Get<IConnectionInherentKeepAliveFeature>()?.HasInherentKeepAlive != true)
+                                    if (Features.Get<IConnectionInherentKeepAliveFeature>() == null)
                                     {
                                         // Only register KeepAlive after protocol handshake otherwise KeepAliveTick could try to write without having a ProtocolReaderWriter
                                         Features.Get<IConnectionHeartbeatFeature>()?.OnHeartbeat(state => ((HubConnectionContext)state).KeepAliveTick(), this);

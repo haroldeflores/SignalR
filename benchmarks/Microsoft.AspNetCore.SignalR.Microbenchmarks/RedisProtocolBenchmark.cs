@@ -1,6 +1,3 @@
-// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
-
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -17,8 +14,8 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
         private RedisGroupCommand _groupCommand;
         private object[] _args;
         private string _methodName;
-        private IReadOnlyList<string> _excludedConnectionIdsSmall;
-        private IReadOnlyList<string> _excludedConnectionIdsLarge;
+        private IReadOnlyList<string> _excludedIdsSmall;
+        private IReadOnlyList<string> _excludedIdsLarge;
         private byte[] _writtenAck;
         private byte[] _writtenGroupCommand;
         private byte[] _writtenInvocationNoExclusions;
@@ -39,14 +36,14 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
             _args = Array.Empty<object>();
             _methodName = "Method";
 
-            _excludedConnectionIdsSmall = GenerateIds(2);
-            _excludedConnectionIdsLarge = GenerateIds(20);
+            _excludedIdsSmall = GenerateIds(2);
+            _excludedIdsLarge = GenerateIds(20);
 
             _writtenAck = _protocol.WriteAck(42);
             _writtenGroupCommand = _protocol.WriteGroupCommand(_groupCommand);
             _writtenInvocationNoExclusions = _protocol.WriteInvocation(_methodName, _args, null);
-            _writtenInvocationSmallExclusions = _protocol.WriteInvocation(_methodName, _args, _excludedConnectionIdsSmall);
-            _writtenInvocationLargeExclusions = _protocol.WriteInvocation(_methodName, _args, _excludedConnectionIdsLarge);
+            _writtenInvocationSmallExclusions = _protocol.WriteInvocation(_methodName, _args, _excludedIdsSmall);
+            _writtenInvocationLargeExclusions = _protocol.WriteInvocation(_methodName, _args, _excludedIdsLarge);
         }
 
         [Benchmark]
@@ -70,13 +67,13 @@ namespace Microsoft.AspNetCore.SignalR.Microbenchmarks
         [Benchmark]
         public void WriteInvocationSmallExclusions()
         {
-            _protocol.WriteInvocation(_methodName, _args, _excludedConnectionIdsSmall);
+            _protocol.WriteInvocation(_methodName, _args, _excludedIdsSmall);
         }
 
         [Benchmark]
         public void WriteInvocationLargeExclusions()
         {
-            _protocol.WriteInvocation(_methodName, _args, _excludedConnectionIdsLarge);
+            _protocol.WriteInvocation(_methodName, _args, _excludedIdsLarge);
         }
 
         [Benchmark]

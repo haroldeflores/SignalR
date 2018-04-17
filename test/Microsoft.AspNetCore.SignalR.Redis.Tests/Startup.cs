@@ -19,7 +19,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
                 .AddRedis(options =>
                 {
                     // We start the servers before starting redis so we want to time them out ASAP
-                    options.Configuration.ConnectTimeout = 1;
+                    options.Options.ConnectTimeout = 1;
                 });
         }
 

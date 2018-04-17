@@ -4,9 +4,9 @@
 using System;
 using System.Buffers;
 
-namespace Microsoft.AspNetCore.Internal
+namespace Microsoft.AspNetCore.SignalR.Internal.Formatters
 {
-    internal static class BinaryMessageFormatter
+    public static class BinaryMessageFormatter
     {
         public static void WriteLengthPrefix(long length, IBufferWriter<byte> output)
         {

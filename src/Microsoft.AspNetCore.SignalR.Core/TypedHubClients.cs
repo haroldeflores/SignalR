@@ -3,7 +3,7 @@
 
 using System.Collections.Generic;
 
-namespace Microsoft.AspNetCore.SignalR.Internal
+namespace Microsoft.AspNetCore.SignalR
 {
     internal class TypedHubClients<T> : IHubCallerClients<T>
     {
@@ -20,7 +20,7 @@ namespace Microsoft.AspNetCore.SignalR.Internal
 
         public T Others => TypedClientBuilder<T>.Build(_hubClients.Others);
 
-        public T AllExcept(IReadOnlyList<string> excludedConnectionIds) => TypedClientBuilder<T>.Build(_hubClients.AllExcept(excludedConnectionIds));
+        public T AllExcept(IReadOnlyList<string> excludedIds) => TypedClientBuilder<T>.Build(_hubClients.AllExcept(excludedIds));
 
         public T Client(string connectionId)
         {
@@ -32,9 +32,9 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             return TypedClientBuilder<T>.Build(_hubClients.Group(groupName));
         }
 
-        public T GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds)
+        public T GroupExcept(string groupName, IReadOnlyList<string> excludeIds)
         {
-            return TypedClientBuilder<T>.Build(_hubClients.GroupExcept(groupName, excludedConnectionIds));
+            return TypedClientBuilder<T>.Build(_hubClients.GroupExcept(groupName, excludeIds));
         }
 
         public T Clients(IReadOnlyList<string> connectionIds)

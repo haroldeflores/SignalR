@@ -17,9 +17,9 @@ namespace Microsoft.AspNetCore.SignalR.Internal
 
         public T All { get; }
 
-        public T AllExcept(IReadOnlyList<string> excludedConnectionIds)
+        public T AllExcept(IReadOnlyList<string> excludedIds)
         {
-            return TypedClientBuilder<T>.Build(new AllClientsExceptProxy<THub>(_lifetimeManager, excludedConnectionIds));
+            return TypedClientBuilder<T>.Build(new AllClientsExceptProxy<THub>(_lifetimeManager, excludedIds));
         }
 
         public virtual T Client(string connectionId)
@@ -37,9 +37,9 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             return TypedClientBuilder<T>.Build(new GroupProxy<THub>(_lifetimeManager, groupName));
         }
 
-        public T GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds)
+        public T GroupExcept(string groupName, IReadOnlyList<string> excludeIds)
         {
-            return TypedClientBuilder<T>.Build(new GroupExceptProxy<THub>(_lifetimeManager, groupName, excludedConnectionIds));
+            return TypedClientBuilder<T>.Build(new GroupExceptProxy<THub>(_lifetimeManager, groupName, excludeIds));
         }
 
         public T Groups(IReadOnlyList<string> groupNames)

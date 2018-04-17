@@ -3,11 +3,11 @@
 
 using System.Collections.Generic;
 
-namespace Microsoft.AspNetCore.Http.Connections
+namespace Microsoft.AspNetCore.Http.Connections.Internal
 {
     public class NegotiationResponse
     {
         public string ConnectionId { get; set; }
-        public IList<AvailableTransport> AvailableTransports { get; set; }
+        public List<AvailableTransport> AvailableTransports { get; set; }
     }
 }

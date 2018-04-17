@@ -10,6 +10,7 @@ using MessagePack;
 using Microsoft.AspNetCore.Internal;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Protocol;
+using StackExchange.Redis;
 
 namespace Microsoft.AspNetCore.SignalR.Redis.Internal
 {
@@ -34,9 +35,9 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Internal
         //   * A 7-bit variable length integer encodes the length in bytes, followed by the encoded string in UTF-8.
 
         public byte[] WriteInvocation(string methodName, object[] args) =>
-            WriteInvocation(methodName, args, excludedConnectionIds: null);
+            WriteInvocation(methodName, args, excludedIds: null);
 
-        public byte[] WriteInvocation(string methodName, object[] args, IReadOnlyList<string> excludedConnectionIds)
+        public byte[] WriteInvocation(string methodName, object[] args, IReadOnlyList<string> excludedIds)
         {
             // Written as a MessagePack 'arr' containing at least these items:
             // * A MessagePack 'arr' of 'str's representing the excluded ids
@@ -48,10 +49,10 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Internal
             try
             {
                 MessagePackBinary.WriteArrayHeader(writer, 2);
-                if (excludedConnectionIds != null && excludedConnectionIds.Count > 0)
+                if (excludedIds != null && excludedIds.Count > 0)
                 {
-                    MessagePackBinary.WriteArrayHeader(writer, excludedConnectionIds.Count);
-                    foreach (var id in excludedConnectionIds)
+                    MessagePackBinary.WriteArrayHeader(writer, excludedIds.Count);
+                    foreach (var id in excludedIds)
                     {
                         MessagePackBinary.WriteString(writer, id);
                     }
@@ -125,7 +126,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Internal
             ValidateArraySize(ref data, 2, "Invocation");
 
             // Read excluded Ids
-            IReadOnlyList<string> excludedConnectionIds = null;
+            IReadOnlyList<string> excludedIds = null;
             var idCount = MessagePackUtil.ReadArrayHeader(ref data);
             if (idCount > 0)
             {
@@ -135,12 +136,12 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Internal
                     ids[i] = MessagePackUtil.ReadString(ref data);
                 }
 
-                excludedConnectionIds = ids;
+                excludedIds = ids;
             }
 
             // Read payload
             var message = ReadSerializedHubMessage(ref data);
-            return new RedisInvocation(message, excludedConnectionIds);
+            return new RedisInvocation(message, excludedIds);
         }
 
         public RedisGroupCommand ReadGroupCommand(ReadOnlyMemory<byte> data)

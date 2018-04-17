@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.Extensions.Logging;
 
-namespace Microsoft.AspNetCore.SignalR.Client.Internal
+namespace Microsoft.AspNetCore.SignalR.Client
 {
     internal abstract class InvocationRequest : IDisposable
     {

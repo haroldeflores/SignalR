@@ -4,9 +4,9 @@
 using System;
 using System.Buffers;
 
-namespace Microsoft.AspNetCore.Internal
+namespace Microsoft.AspNetCore.SignalR.Internal.Formatters
 {
-    internal static class BinaryMessageParser
+    public static class BinaryMessageParser
     {
         private const int MaxLengthPrefixSize = 5;
 

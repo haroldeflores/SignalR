@@ -11,31 +11,31 @@ namespace Microsoft.AspNetCore.SignalR.Redis
 {
     public class RedisOptions
     {
-        public ConfigurationOptions Configuration { get; set; } = new ConfigurationOptions
+        public ConfigurationOptions Options { get; set; } = new ConfigurationOptions
         {
             // Enable reconnecting by default
             AbortOnConnectFail = false
         };
 
-        public Func<TextWriter, Task<IConnectionMultiplexer>> ConnectionFactory { get; set; }
+        public Func<TextWriter, Task<IConnectionMultiplexer>> Factory { get; set; }
 
         internal async Task<IConnectionMultiplexer> ConnectAsync(TextWriter log)
         {
             // Factory is publically settable. Assigning to a local variable before null check for thread safety.
-            var factory = ConnectionFactory;
-            if (factory == null)
+            var localFactory = Factory;
+            if (localFactory == null)
             {
                 // REVIEW: Should we do this?
-                if (Configuration.EndPoints.Count == 0)
+                if (Options.EndPoints.Count == 0)
                 {
-                    Configuration.EndPoints.Add(IPAddress.Loopback, 0);
-                    Configuration.SetDefaultPorts();
+                    Options.EndPoints.Add(IPAddress.Loopback, 0);
+                    Options.SetDefaultPorts();
                 }
 
-                return await ConnectionMultiplexer.ConnectAsync(Configuration, log);
+                return await ConnectionMultiplexer.ConnectAsync(Options, log);
             }
 
-            return await factory(log);
+            return await localFactory(log);
         }
     }
 }

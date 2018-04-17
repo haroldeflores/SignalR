@@ -4,9 +4,9 @@
 using System;
 using System.Buffers;
 
-namespace Microsoft.AspNetCore.Internal
+namespace Microsoft.AspNetCore.SignalR.Internal.Formatters
 {
-    internal static class TextMessageParser
+    public static class TextMessageParser
     {
         public static bool TryParseMessage(ref ReadOnlySequence<byte> buffer, out ReadOnlySequence<byte> payload)
         {

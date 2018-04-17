@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
@@ -40,8 +40,7 @@ namespace ClientSample
         public override string ConnectionId { get; set; } = Guid.NewGuid().ToString();
         public override IDictionary<object, object> Items { get; set; } = new ConnectionItems();
 
-        // We claim to have inherent keep-alive so the client doesn't kill the connection when it hasn't seen ping frames.
-        public bool HasInherentKeepAlive { get; } = true;
+        public TimeSpan KeepAliveInterval => Timeout.InfiniteTimeSpan;
 
         public Task DisposeAsync()
         {

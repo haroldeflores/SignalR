@@ -8,7 +8,7 @@ using System.IO;
 using Microsoft.AspNetCore.Internal;
 using Newtonsoft.Json;
 
-namespace Microsoft.AspNetCore.Http.Connections
+namespace Microsoft.AspNetCore.Http.Connections.Internal
 {
     public static class NegotiateProtocol
     {

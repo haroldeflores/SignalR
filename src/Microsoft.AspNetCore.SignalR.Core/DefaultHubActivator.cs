@@ -5,7 +5,7 @@ using System;
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Microsoft.AspNetCore.SignalR.Internal
+namespace Microsoft.AspNetCore.SignalR
 {
     public class DefaultHubActivator<THub> : IHubActivator<THub> where THub: Hub
     {
@@ -19,7 +19,7 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             _serviceProvider = serviceProvider;
         }
 
-        public virtual THub Create()
+        public THub Create()
         {
             Debug.Assert(!_created.HasValue, "hub activators must not be reused.");
 
@@ -34,7 +34,7 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             return hub;
         }
 
-        public virtual void Release(THub hub)
+        public void Release(THub hub)
         {
             if (hub == null)
             {
