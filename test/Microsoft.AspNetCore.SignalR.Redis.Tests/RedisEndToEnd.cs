@@ -17,14 +17,13 @@ using Xunit.Abstractions;
 
 namespace Microsoft.AspNetCore.SignalR.Redis.Tests
 {
-    // Disable running server tests in parallel so server logs can accurately be captured per test
-    [CollectionDefinition(Name, DisableParallelization = true)]
-    public class RedisEndToEndTestsCollection : ICollectionFixture<RedisServerFixture<Startup>>
+    [CollectionDefinition(Name)]
+    public class EndToEndTestsCollection : ICollectionFixture<RedisServerFixture<Startup>>
     {
-        public const string Name = nameof(RedisEndToEndTestsCollection);
+        public const string Name = "RedisEndToEndTests";
     }
 
-    [Collection(RedisEndToEndTestsCollection.Name)]
+    [Collection(EndToEndTestsCollection.Name)]
     public class RedisEndToEndTests : VerifiableLoggedTest
     {
         private readonly RedisServerFixture<Startup> _serverFixture;
