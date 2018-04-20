@@ -3,14 +3,13 @@
 
 import { HubConnectionBuilder } from "../src/HubConnectionBuilder";
 
+import { HubConnection } from "../src";
 import { HttpRequest, HttpResponse } from "../src/HttpClient";
-import { HubConnection } from "../src/HubConnection";
-import { IHttpConnectionOptions } from "../src/IHttpConnectionOptions";
+import { IHttpConnectionOptions } from "../src/HttpConnection";
 import { HubMessage, IHubProtocol } from "../src/IHubProtocol";
 import { ILogger, LogLevel } from "../src/ILogger";
-import { HttpTransportType, TransferFormat } from "../src/ITransport";
+import { TransferFormat, HttpTransportType } from "../src/ITransport";
 import { NullLogger } from "../src/Loggers";
-
 import { TestHttpClient } from "./TestHttpClient";
 import { asyncit as it, PromiseSource } from "./Utils";
 
@@ -124,13 +123,14 @@ describe("HubConnectionBuilder", () => {
         await closed;
     });
 
+
     it("allows logger to be replaced", async () => {
         let loggedMessages = 0;
         const logger = {
             log() {
                 loggedMessages += 1;
-            },
-        };
+            }
+        }
         const connection = createConnectionBuilder(logger)
             .withUrl("http://example.com")
             .build();
