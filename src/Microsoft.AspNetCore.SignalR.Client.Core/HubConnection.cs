@@ -86,7 +86,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
             }
         }
 
-        // If the registered callback blocks it can cause the client to stop receiving messages. If you need to block, get off the current thread first.
         public IDisposable On(string methodName, Type[] parameterTypes, Func<object[], object, Task> handler, object state)
         {
             Log.RegisteringHandler(_logger, methodName);
@@ -444,6 +443,9 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
         private async Task DispatchInvocationAsync(InvocationMessage invocation)
         {
+            // Make sure we get off the main event loop before we dispatch into user code
+            await AwaitableThreadPool.Yield();
+
             // Find the handler
             if (!_handlers.TryGetValue(invocation.Target, out var invocationHandlerList))
             {
