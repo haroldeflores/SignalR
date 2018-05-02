@@ -18,7 +18,6 @@
     "ClientProperties": { "Scenario": "echo" }
   },
   "SignalREchoAll": {
-    "ClientProperties": { "Scenario": "echoAll" },
-    "Warmup": 0
+    "ClientProperties": { "Scenario": "echoAll" }
   }
 }
