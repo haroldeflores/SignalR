@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Microsoft.AspNetCore.Http.Connections.Internal
 {
-    internal class TimerAwaitable : IDisposable, ICriticalNotifyCompletion
+    public class TimerAwaitable : IDisposable, ICriticalNotifyCompletion
     {
         private Timer _timer;
         private Action _callback;

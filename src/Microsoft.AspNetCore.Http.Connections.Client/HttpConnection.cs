@@ -68,19 +68,8 @@ namespace Microsoft.AspNetCore.Http.Connections.Client
         /// <inheritdoc />
         public override IFeatureCollection Features { get; } = new FeatureCollection();
 
-        /// <summary>
-        /// Gets or sets the connection ID.
-        /// </summary>
-        /// <remarks>
-        /// The connection ID is set when the <see cref="HttpConnection"/> is started and should not be set by user code.
-        /// If the connection was created with <see cref="HttpConnectionOptions.SkipNegotiation"/> set to <c>true</c>
-        /// then the connection ID will be <c>null</c>.
-        /// </remarks>
-        public override string ConnectionId
-        {
-            get => _connectionId;
-            set => throw new InvalidOperationException("The ConnectionId is set internally and should not be set by user code.");
-        }
+        /// <inheritdoc />
+        public override string ConnectionId { get; set; }
 
         /// <inheritdoc />
         public override IDictionary<object, object> Items { get; set; } = new ConnectionItems();
