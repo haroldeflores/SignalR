@@ -12,23 +12,15 @@ namespace BenchmarkServer
     {
         public void ConfigureServices(IServiceCollection services)
         {
-            services.AddSignalR(o =>
-            {
-                o.EnableDetailedErrors = true;
-            })
-            .AddMessagePackProtocol();
+            services.AddSignalR()
+                .AddMessagePackProtocol();
         }
 
         public void Configure(IApplicationBuilder app, IHostingEnvironment env)
         {
             app.UseSignalR(routes =>
             {
-                routes.MapHub<EchoHub>("/echo", o =>
-                {
-                    // Remove backpressure for benchmarking
-                    o.TransportMaxBufferSize = 0;
-                    o.ApplicationMaxBufferSize = 0;
-                });
+                routes.MapHub<EchoHub>("/echo");
             });
         }
     }

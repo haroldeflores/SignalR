@@ -604,15 +604,14 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
             object[] arguments = null;
             var paramIndex = 0;
             var argumentsCount = 0;
-            var paramCount = paramTypes.Count;
 
             while (reader.Read())
             {
                 if (reader.TokenType == JsonToken.EndArray)
                 {
-                    if (argumentsCount != paramCount)
+                    if (argumentsCount != paramTypes.Count)
                     {
-                        throw new InvalidDataException($"Invocation provides {argumentsCount} argument(s) but target expects {paramCount}.");
+                        throw new InvalidDataException($"Invocation provides {argumentsCount} argument(s) but target expects {paramTypes.Count}.");
                     }
 
                     return arguments ?? Array.Empty<object>();
@@ -620,12 +619,12 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
 
                 if (arguments == null)
                 {
-                    arguments = new object[paramCount];
+                    arguments = new object[paramTypes.Count];
                 }
 
                 try
                 {
-                    if (paramIndex < paramCount)
+                    if (paramIndex < paramTypes.Count)
                     {
                         // Set all known arguments
                         arguments[paramIndex] = PayloadSerializer.Deserialize(reader, paramTypes[paramIndex]);
@@ -657,23 +656,21 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
 
         private object[] BindArguments(JArray args, IReadOnlyList<Type> paramTypes)
         {
-            var paramCount = paramTypes.Count;
-            var argCount = args.Count;
-            if (paramCount != argCount)
+            if (paramTypes.Count != args.Count)
             {
-                throw new InvalidDataException($"Invocation provides {argCount} argument(s) but target expects {paramCount}.");
+                throw new InvalidDataException($"Invocation provides {args.Count} argument(s) but target expects {paramTypes.Count}.");
             }
 
-            if (paramCount == 0)
+            if (paramTypes.Count == 0)
             {
                 return Array.Empty<object>();
             }
 
-            var arguments = new object[argCount];
+            var arguments = new object[args.Count];
 
             try
             {
-                for (var i = 0; i < paramCount; i++)
+                for (var i = 0; i < paramTypes.Count; i++)
                 {
                     var paramType = paramTypes[i];
                     arguments[i] = args[i].ToObject(paramType, PayloadSerializer);
