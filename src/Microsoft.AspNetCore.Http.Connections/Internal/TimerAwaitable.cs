@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Microsoft.AspNetCore.Internal
+namespace Microsoft.AspNetCore.Http.Connections.Internal
 {
     internal class TimerAwaitable : IDisposable, ICriticalNotifyCompletion
     {

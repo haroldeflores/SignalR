@@ -4,8 +4,7 @@
 import { HttpTransportType, IHubProtocol, JsonHubProtocol } from "@aspnet/signalr";
 import { MessagePackHubProtocol } from "@aspnet/signalr-protocol-msgpack";
 
-export const ENDPOINT_BASE_URL = document.location.protocol + "//" + document.location.host;
-export const ECHOENDPOINT_URL = ENDPOINT_BASE_URL + "/echo";
+export const ECHOENDPOINT_URL = "http://" + document.location.host + "/echo";
 
 export function getHttpTransportTypes(): HttpTransportType[] {
     const transportTypes = [];

@@ -168,12 +168,12 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
                                         error = JsonUtils.ReadAsString(reader, ErrorPropertyName);
                                         break;
                                     case ResultPropertyName:
+                                        JsonUtils.CheckRead(reader);
+
                                         hasResult = true;
 
                                         if (string.IsNullOrEmpty(invocationId))
                                         {
-                                            JsonUtils.CheckRead(reader);
-
                                             // If we don't have an invocation id then we need to store it as a JToken so we can parse it later
                                             resultToken = JToken.Load(reader);
                                         }
@@ -181,12 +181,6 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
                                         {
                                             // If we have an invocation id already we can parse the end result
                                             var returnType = binder.GetReturnType(invocationId);
-
-                                            if (!JsonUtils.ReadForType(reader, returnType))
-                                            {
-                                                throw new JsonReaderException("Unexpected end when reading JSON");
-                                            }
-
                                             result = PayloadSerializer.Deserialize(reader, returnType);
                                         }
                                         break;
@@ -209,7 +203,6 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
                                     case ArgumentsPropertyName:
                                         JsonUtils.CheckRead(reader);
 
-                                        int initialDepth = reader.Depth;
                                         if (reader.TokenType != JsonToken.StartArray)
                                         {
                                             throw new InvalidDataException($"Expected '{ArgumentsPropertyName}' to be of type {JTokenType.Array}.");
@@ -232,14 +225,6 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
                                             catch (Exception ex)
                                             {
                                                 argumentBindingException = ExceptionDispatchInfo.Capture(ex);
-
-                                                // Could be at any point in argument array JSON when an error is thrown
-                                                // Read until the end of the argument JSON array
-                                                while (reader.Depth == initialDepth && reader.TokenType == JsonToken.StartArray ||
-                                                       reader.Depth > initialDepth)
-                                                {
-                                                    JsonUtils.CheckRead(reader);
-                                                }
                                             }
                                         }
                                         break;
@@ -614,32 +599,19 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
             return new InvocationMessage(invocationId, target, arguments);
         }
 
-        private bool ReadArgumentAsType(JsonTextReader reader, IReadOnlyList<Type> paramTypes, int paramIndex)
-        {
-            if (paramIndex < paramTypes.Count)
-            {
-                var paramType = paramTypes[paramIndex];
-
-                return JsonUtils.ReadForType(reader, paramType);
-            }
-
-            return reader.Read();
-        }
-
         private object[] BindArguments(JsonTextReader reader, IReadOnlyList<Type> paramTypes)
         {
             object[] arguments = null;
             var paramIndex = 0;
             var argumentsCount = 0;
-            var paramCount = paramTypes.Count;
 
-            while (ReadArgumentAsType(reader, paramTypes, paramIndex))
+            while (reader.Read())
             {
                 if (reader.TokenType == JsonToken.EndArray)
                 {
-                    if (argumentsCount != paramCount)
+                    if (argumentsCount != paramTypes.Count)
                     {
-                        throw new InvalidDataException($"Invocation provides {argumentsCount} argument(s) but target expects {paramCount}.");
+                        throw new InvalidDataException($"Invocation provides {argumentsCount} argument(s) but target expects {paramTypes.Count}.");
                     }
 
                     return arguments ?? Array.Empty<object>();
@@ -647,19 +619,15 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
 
                 if (arguments == null)
                 {
-                    arguments = new object[paramCount];
+                    arguments = new object[paramTypes.Count];
                 }
 
                 try
                 {
-                    if (paramIndex < paramCount)
+                    if (paramIndex < paramTypes.Count)
                     {
                         // Set all known arguments
                         arguments[paramIndex] = PayloadSerializer.Deserialize(reader, paramTypes[paramIndex]);
-                    }
-                    else
-                    {
-                        reader.Skip();
                     }
 
                     argumentsCount++;
@@ -688,23 +656,21 @@ namespace Microsoft.AspNetCore.SignalR.Protocol
 
         private object[] BindArguments(JArray args, IReadOnlyList<Type> paramTypes)
         {
-            var paramCount = paramTypes.Count;
-            var argCount = args.Count;
-            if (paramCount != argCount)
+            if (paramTypes.Count != args.Count)
             {
-                throw new InvalidDataException($"Invocation provides {argCount} argument(s) but target expects {paramCount}.");
+                throw new InvalidDataException($"Invocation provides {args.Count} argument(s) but target expects {paramTypes.Count}.");
             }
 
-            if (paramCount == 0)
+            if (paramTypes.Count == 0)
             {
                 return Array.Empty<object>();
             }
 
-            var arguments = new object[argCount];
+            var arguments = new object[args.Count];
 
             try
             {
-                for (var i = 0; i < paramCount; i++)
+                for (var i = 0; i < paramTypes.Count; i++)
                 {
                     var paramType = paramTypes[i];
                     arguments[i] = args[i].ToObject(paramType, PayloadSerializer);
