@@ -1,7 +1,7 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-import { HubConnection } from "../src/HubConnection";
+import { HubConnection, HubConnectionState } from "../src/HubConnection";
 import { IConnection } from "../src/IConnection";
 import { HubMessage, IHubProtocol, MessageType } from "../src/IHubProtocol";
 import { ILogger, LogLevel } from "../src/ILogger";
@@ -32,6 +32,52 @@ describe("HubConnection", () => {
                 });
             } finally {
                 await hubConnection.stop();
+            }
+        });
+
+        it("state connected", async () => {
+            const connection = new TestConnection();
+            const hubConnection = createHubConnection(connection);
+            expect(hubConnection.state).toBe(HubConnectionState.Disconnected);
+            try {
+                await hubConnection.start();
+                expect(hubConnection.state).toBe(HubConnectionState.Connected);
+            } finally {
+                await hubConnection.stop();
+            }
+        });
+    });
+
+    describe("ping", () => {
+        it("automatically sends multiple pings", async () => {
+            const connection = new TestConnection();
+            const hubConnection = createHubConnection(connection);
+
+            hubConnection.keepAliveIntervalInMilliseconds = 5;
+
+            try {
+                await hubConnection.start();
+                await delay(500);
+
+                const numPings = connection.sentData.filter((s) => JSON.parse(s).type === MessageType.Ping).length;
+                expect(numPings).toBeGreaterThanOrEqual(2);
+            } finally {
+                await hubConnection.stop();
+            }
+        });
+    });
+
+    describe("stop", () => {
+        it("state disconnected", async () => {
+            const connection = new TestConnection();
+            const hubConnection = createHubConnection(connection);
+            expect(hubConnection.state).toBe(HubConnectionState.Disconnected);
+            try {
+                await hubConnection.start();
+                expect(hubConnection.state).toBe(HubConnectionState.Connected);
+            } finally {
+                await hubConnection.stop();
+                expect(hubConnection.state).toBe(HubConnectionState.Disconnected);
             }
         });
     });
@@ -834,6 +880,21 @@ describe("HubConnection", () => {
                 hubConnection.stop();
             }
         });
+
+        it("state disconnected", async () => {
+            const connection = new TestConnection();
+            const hubConnection = createHubConnection(connection);
+            try {
+                let state: HubConnectionState;
+                hubConnection.onclose((e) => state = hubConnection.state);
+                // Typically this would be called by the transport
+                connection.onclose();
+
+                expect(state).toBe(HubConnectionState.Disconnected);
+            } finally {
+                hubConnection.stop();
+            }
+        });
     });
 
     describe("keepAlive", () => {
@@ -858,21 +919,16 @@ describe("HubConnection", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.serverTimeoutInMilliseconds = 100;
+                hubConnection.serverTimeoutInMilliseconds = 200;
 
                 const p = new PromiseSource<Error>();
                 hubConnection.onclose((e) => p.resolve(e));
 
                 await hubConnection.start();
 
-                await connection.receive({ type: MessageType.Ping });
-                await delay(50);
-                await connection.receive({ type: MessageType.Ping });
-                await delay(50);
-                await connection.receive({ type: MessageType.Ping });
-                await delay(50);
-                await connection.receive({ type: MessageType.Ping });
-                await delay(50);
+                for (let i = 0; i < 6; i++) {
+                    await pingAndWait(connection);
+                }
 
                 connection.stop();
 
@@ -888,7 +944,7 @@ describe("HubConnection", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.serverTimeoutInMilliseconds = 100;
+                hubConnection.serverTimeoutInMilliseconds = 200;
 
                 const p = new PromiseSource<Error>();
                 hubConnection.onclose((e) => p.resolve(e));
@@ -899,12 +955,9 @@ describe("HubConnection", () => {
 
                 await hubConnection.start();
 
-                await connection.receive({ type: MessageType.Ping });
-                await delay(50);
-                await connection.receive({ type: MessageType.Ping });
-                await delay(50);
-                await connection.receive({ type: MessageType.Ping });
-                await delay(50);
+                for (let i = 0; i < 6; i++) {
+                    await pingAndWait(connection);
+                }
 
                 connection.stop();
 
@@ -936,6 +989,11 @@ describe("HubConnection", () => {
         });
     });
 });
+
+async function pingAndWait(connection: TestConnection): Promise<void> {
+    await connection.receive({ type: MessageType.Ping });
+    await delay(50);
+}
 
 class TestConnection implements IConnection {
     public readonly features: any = {};
