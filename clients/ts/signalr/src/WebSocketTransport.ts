@@ -3,28 +3,18 @@
 
 import { ILogger, LogLevel } from "./ILogger";
 import { ITransport, TransferFormat } from "./ITransport";
-import { WebSocketConstructor } from "./Polyfills";
 import { Arg, getDataDetail } from "./Utils";
 
 export class WebSocketTransport implements ITransport {
     private readonly logger: ILogger;
-    private readonly accessTokenFactory: (() => string | Promise<string>) | undefined;
+    private readonly accessTokenFactory: () => string | Promise<string>;
     private readonly logMessageContent: boolean;
-    private readonly webSocketConstructor: WebSocketConstructor;
-    private webSocket?: WebSocket;
+    private webSocket: WebSocket;
 
-    public onreceive: ((data: string | ArrayBuffer) => void) | null;
-    public onclose: ((error?: Error) => void) | null;
-
-    constructor(accessTokenFactory: (() => string | Promise<string>) | undefined, logger: ILogger,
-                logMessageContent: boolean, webSocketConstructor: WebSocketConstructor) {
+    constructor(accessTokenFactory: () => string | Promise<string>, logger: ILogger, logMessageContent: boolean) {
         this.logger = logger;
-        this.accessTokenFactory = accessTokenFactory;
+        this.accessTokenFactory = accessTokenFactory || (() => null);
         this.logMessageContent = logMessageContent;
-        this.webSocketConstructor = webSocketConstructor;
-
-        this.onreceive = null;
-        this.onclose = null;
     }
 
     public async connect(url: string, transferFormat: TransferFormat): Promise<void> {
@@ -32,18 +22,20 @@ export class WebSocketTransport implements ITransport {
         Arg.isRequired(transferFormat, "transferFormat");
         Arg.isIn(transferFormat, TransferFormat, "transferFormat");
 
+        if (typeof (WebSocket) === "undefined") {
+            throw new Error("'WebSocket' is not supported in your environment.");
+        }
+
         this.logger.log(LogLevel.Trace, "(WebSockets transport) Connecting");
 
-        if (this.accessTokenFactory) {
-            const token = await this.accessTokenFactory();
-            if (token) {
-                url += (url.indexOf("?") < 0 ? "?" : "&") + `access_token=${encodeURIComponent(token)}`;
-            }
+        const token = await this.accessTokenFactory();
+        if (token) {
+            url += (url.indexOf("?") < 0 ? "?" : "&") + `access_token=${encodeURIComponent(token)}`;
         }
 
         return new Promise<void>((resolve, reject) => {
             url = url.replace(/^http/, "ws");
-            const webSocket = new this.webSocketConstructor(url);
+            const webSocket = new WebSocket(url);
             if (transferFormat === TransferFormat.Binary) {
                 webSocket.binaryType = "arraybuffer";
             }
@@ -54,9 +46,8 @@ export class WebSocketTransport implements ITransport {
                 resolve();
             };
 
-            webSocket.onerror = (event: Event) => {
-                const error = (event instanceof ErrorEvent) ? event.error : null;
-                reject(error);
+            webSocket.onerror = (event: ErrorEvent) => {
+                reject(event.error);
             };
 
             webSocket.onmessage = (message: MessageEvent) => {
@@ -93,8 +84,11 @@ export class WebSocketTransport implements ITransport {
     public stop(): Promise<void> {
         if (this.webSocket) {
             this.webSocket.close();
-            this.webSocket = undefined;
+            this.webSocket = null;
         }
         return Promise.resolve();
     }
+
+    public onreceive: (data: string | ArrayBuffer) => void;
+    public onclose: (error?: Error) => void;
 }
