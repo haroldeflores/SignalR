@@ -201,8 +201,7 @@ class TestProtocol implements IHubProtocol {
         throw new Error("Method not implemented.");
     }
     public writeMessage(message: HubMessage): string | ArrayBuffer {
-        // builds ping message in the `hubConnection` constructor
-        return "";
+        throw new Error("Method not implemented.");
     }
 }
 

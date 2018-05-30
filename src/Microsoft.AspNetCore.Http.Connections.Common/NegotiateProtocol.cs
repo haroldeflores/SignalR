@@ -49,27 +49,21 @@ namespace Microsoft.AspNetCore.Http.Connections
                     jsonWriter.WritePropertyName(AvailableTransportsPropertyName);
                     jsonWriter.WriteStartArray();
 
-                    if (response.AvailableTransports != null)
+                    foreach (var availableTransport in response.AvailableTransports)
                     {
-                        foreach (var availableTransport in response.AvailableTransports)
+                        jsonWriter.WriteStartObject();
+                        jsonWriter.WritePropertyName(TransportPropertyName);
+                        jsonWriter.WriteValue(availableTransport.Transport);
+                        jsonWriter.WritePropertyName(TransferFormatsPropertyName);
+                        jsonWriter.WriteStartArray();
+
+                        foreach (var transferFormat in availableTransport.TransferFormats)
                         {
-                            jsonWriter.WriteStartObject();
-                            jsonWriter.WritePropertyName(TransportPropertyName);
-                            jsonWriter.WriteValue(availableTransport.Transport);
-                            jsonWriter.WritePropertyName(TransferFormatsPropertyName);
-                            jsonWriter.WriteStartArray();
-
-                            if (availableTransport.TransferFormats != null)
-                            {
-                                foreach (var transferFormat in availableTransport.TransferFormats)
-                                {
-                                    jsonWriter.WriteValue(transferFormat);
-                                }
-                            }
-
-                            jsonWriter.WriteEndArray();
-                            jsonWriter.WriteEndObject();
+                            jsonWriter.WriteValue(transferFormat);
                         }
+
+                        jsonWriter.WriteEndArray();
+                        jsonWriter.WriteEndObject();
                     }
 
                     jsonWriter.WriteEndArray();

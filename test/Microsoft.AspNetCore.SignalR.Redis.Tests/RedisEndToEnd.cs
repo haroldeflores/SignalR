@@ -43,7 +43,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
         [MemberData(nameof(TransportTypesAndProtocolTypes))]
         public async Task HubConnectionCanSendAndReceiveMessages(HttpTransportType transportType, string protocolName)
         {
-            using (StartVerifiableLog(out var loggerFactory, testName:
+            using (StartVerifableLog(out var loggerFactory, testName:
                 $"{nameof(HubConnectionCanSendAndReceiveMessages)}_{transportType.ToString()}_{protocolName}"))
             {
                 var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
@@ -64,7 +64,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
         [MemberData(nameof(TransportTypesAndProtocolTypes))]
         public async Task HubConnectionCanSendAndReceiveGroupMessages(HttpTransportType transportType, string protocolName)
         {
-            using (StartVerifiableLog(out var loggerFactory, testName:
+            using (StartVerifableLog(out var loggerFactory, testName:
                 $"{nameof(HubConnectionCanSendAndReceiveGroupMessages)}_{transportType.ToString()}_{protocolName}"))
             {
                 var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
@@ -77,13 +77,11 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
                 var tcs2 = new TaskCompletionSource<string>();
                 secondConnection.On<string>("Echo", message => tcs2.TrySetResult(message));
 
-                var groupName = $"TestGroup_{transportType}_{protocolName}_{Guid.NewGuid()}";
-
                 await secondConnection.StartAsync().OrTimeout();
                 await connection.StartAsync().OrTimeout();
-                await connection.InvokeAsync("AddSelfToGroup", groupName).OrTimeout();
-                await secondConnection.InvokeAsync("AddSelfToGroup", groupName).OrTimeout();
-                await connection.InvokeAsync("EchoGroup", groupName, "Hello, World!").OrTimeout();
+                await connection.InvokeAsync("AddSelfToGroup", "Test").OrTimeout();
+                await secondConnection.InvokeAsync("AddSelfToGroup", "Test").OrTimeout();
+                await connection.InvokeAsync("EchoGroup", "Test", "Hello, World!").OrTimeout();
 
                 Assert.Equal("Hello, World!", await tcs.Task.OrTimeout());
                 Assert.Equal("Hello, World!", await tcs2.Task.OrTimeout());
@@ -97,7 +95,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
         [MemberData(nameof(TransportTypesAndProtocolTypes))]
         public async Task CanSendAndReceiveUserMessagesFromMultipleConnectionsWithSameUser(HttpTransportType transportType, string protocolName)
         {
-            using (StartVerifiableLog(out var loggerFactory, testName:
+            using (StartVerifableLog(out var loggerFactory, testName:
                 $"{nameof(CanSendAndReceiveUserMessagesFromMultipleConnectionsWithSameUser)}_{transportType.ToString()}_{protocolName}"))
             {
                 var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
@@ -130,7 +128,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
             // Regression test:
             // When multiple connections from the same user were connected and one left, it used to unsubscribe from the user channel
             // Now we keep track of users connections and only unsubscribe when no users are listening
-            using (StartVerifiableLog(out var loggerFactory, testName:
+            using (StartVerifableLog(out var loggerFactory, testName:
                 $"{nameof(CanSendAndReceiveUserMessagesWhenOneConnectionWithUserDisconnects)}_{transportType.ToString()}_{protocolName}"))
             {
                 var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
