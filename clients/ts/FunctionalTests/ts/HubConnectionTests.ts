@@ -1,10 +1,10 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-import { DefaultHttpClient, HttpClient, HttpRequest, HttpResponse, HttpTransportType, HubConnection, HubConnectionBuilder, IHttpConnectionOptions, IStreamSubscriber, JsonHubProtocol, LogLevel } from "@aspnet/signalr";
+import { AbortError, DefaultHttpClient, HttpClient, HttpRequest, HttpResponse, HttpTransportType, HubConnection, HubConnectionBuilder, IHttpConnectionOptions, IStreamSubscriber, JsonHubProtocol, LogLevel } from "@aspnet/signalr";
 import { MessagePackHubProtocol } from "@aspnet/signalr-protocol-msgpack";
 
-import { eachTransport, eachTransportAndProtocol } from "./Common";
+import { eachTransport, eachTransportAndProtocol, ENDPOINT_BASE_URL } from "./Common";
 import { TestLogger } from "./TestLogger";
 
 const TESTHUBENDPOINT_URL = "/testhub";
@@ -345,12 +345,12 @@ describe("hubConnection", () => {
             });
 
             it("closed with error if hub cannot be created", (done) => {
-                const hubConnection = getConnectionBuilder(transportType, "http://" + document.location.host + "/uncreatable")
+                const hubConnection = getConnectionBuilder(transportType, ENDPOINT_BASE_URL + "/uncreatable")
                     .withHubProtocol(protocol)
                     .build();
 
                 hubConnection.onclose((error) => {
-                    expect(error.message).toEqual("Server returned an error on close: Connection closed with an error. InvalidOperationException: Unable to resolve service for type 'System.Object' while attempting to activate 'FunctionalTests.UncreatableHub'.");
+                    expect(error!.message).toEqual("Server returned an error on close: Connection closed with an error. InvalidOperationException: Unable to resolve service for type 'System.Object' while attempting to activate 'FunctionalTests.UncreatableHub'.");
                     done();
                 });
                 hubConnection.start();
@@ -496,7 +496,7 @@ describe("hubConnection", () => {
                 const message = "你好，世界！";
 
                 try {
-                    const jwtToken = await getJwtToken("http://" + document.location.host + "/generateJwtToken");
+                    const jwtToken = await getJwtToken(ENDPOINT_BASE_URL + "/generateJwtToken");
 
                     const hubConnection = getConnectionBuilder(transportType, "/authorizedhub", {
                         accessTokenFactory: () => jwtToken,
@@ -525,33 +525,7 @@ describe("hubConnection", () => {
 
                 try {
                     const hubConnection = getConnectionBuilder(transportType, "/authorizedhub", {
-                        accessTokenFactory: () => getJwtToken("http://" + document.location.host + "/generateJwtToken"),
-                    }).build();
-
-                    hubConnection.onclose((error) => {
-                        expect(error).toBe(undefined);
-                        done();
-                    });
-                    await hubConnection.start();
-                    const response = await hubConnection.invoke("Echo", message);
-
-                    expect(response).toEqual(message);
-
-                    await hubConnection.stop();
-
-                    done();
-                } catch (err) {
-                    fail(err);
-                    done();
-                }
-            });
-
-            it("can connect to hub with authorization using async token factory", async (done) => {
-                const message = "你好，世界！";
-
-                try {
-                    const hubConnection = getConnectionBuilder(transportType, "/authorizedhub", {
-                        accessTokenFactory: () => getJwtToken("http://" + document.location.host + "/generateJwtToken"),
+                        accessTokenFactory: () => getJwtToken(ENDPOINT_BASE_URL + "/generateJwtToken"),
                     }).build();
 
                     hubConnection.onclose((error) => {
@@ -599,6 +573,8 @@ describe("hubConnection", () => {
 
                 // Check what transport was used by asking the server to tell us.
                 expect(await hubConnection.invoke("GetActiveTransportName")).toEqual("ServerSentEvents");
+
+                await hubConnection.stop();
                 done();
             } catch (e) {
                 fail(e);
@@ -616,6 +592,8 @@ describe("hubConnection", () => {
 
             // Check what transport was used by asking the server to tell us.
             expect(await hubConnection.invoke("GetActiveTransportName")).toEqual("LongPolling");
+
+            await hubConnection.stop();
             done();
         } catch (e) {
             fail(e);
@@ -640,6 +618,7 @@ describe("hubConnection", () => {
             // Make sure that we connect with SSE or LongPolling after Websockets fail
             const transportName = await hubConnection.invoke("GetActiveTransportName");
             expect(transportName === "ServerSentEvents" || transportName === "LongPolling").toBe(true);
+            await hubConnection.stop();
         } catch (e) {
             fail(e);
         } finally {
@@ -653,7 +632,12 @@ describe("hubConnection", () => {
         const defaultClient = new DefaultHttpClient(TestLogger.instance);
 
         class TestClient extends HttpClient {
-            public pollPromise: Promise<HttpResponse>;
+            public pollPromise: Promise<HttpResponse> | null;
+
+            constructor() {
+                super();
+                this.pollPromise = null;
+            }
 
             public send(request: HttpRequest): Promise<HttpResponse> {
                 if (request.method === "GET") {
@@ -677,7 +661,16 @@ describe("hubConnection", () => {
             // Stop the connection and await the poll terminating
             const stopPromise = hubConnection.stop();
 
-            await testClient.pollPromise;
+            try {
+                await testClient.pollPromise;
+            } catch (e) {
+                if (e instanceof AbortError) {
+                    // Poll request may have been aborted
+                } else {
+                    throw e;
+                }
+            }
+
             await stopPromise;
         } catch (e) {
             fail(e);
@@ -698,6 +691,8 @@ describe("hubConnection", () => {
             expect(await hubConnection.invoke("GetActiveTransportName")).toEqual("LongPolling");
             // Check to see that the Content-Type header is set the expected value
             expect(await hubConnection.invoke("GetContentTypeHeader")).toEqual("text/plain;charset=UTF-8");
+
+            await hubConnection.stop();
             done();
         } catch (e) {
             fail(e);
