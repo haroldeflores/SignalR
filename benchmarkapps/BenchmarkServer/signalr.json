@@ -9,10 +9,7 @@
     "Connections": 10,
     "Duration": 20,
     "Warmup": 2,
-    "Path": "/echo",
-    "ClientProperties": {
-      "CollectLatency": "true"
-    }
+    "Path": "/echo"
   },
   "SignalRBroadcast": {
     "ClientProperties": { "Scenario": "broadcast" }
@@ -21,13 +18,6 @@
     "ClientProperties": { "Scenario": "echo" }
   },
   "SignalREchoAll": {
-    "ClientProperties": { "Scenario": "echoAll" },
-    "Warmup": 0
-  },
-  "SignalREchoIdle": {
-    "ClientProperties": {
-      "Scenario": "echoIdle",
-      "CollectLatency": "false"
-    }
+    "ClientProperties": { "Scenario": "echoAll" }
   }
 }

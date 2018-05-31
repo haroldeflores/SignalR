@@ -73,23 +73,23 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             }
         }
 
-        public override Task DispatchMessageAsync(HubConnectionContext connection, HubMessage hubMessage)
+        public override async Task DispatchMessageAsync(HubConnectionContext connection, HubMessage hubMessage)
         {
-            // Messages are dispatched sequentially and will stop other messages from being processed until they complete.
-            // Streaming methods will run sequentially until they start streaming, then they will fire-and-forget allowing other messages to run.
-
             switch (hubMessage)
             {
                 case InvocationBindingFailureMessage bindingFailureMessage:
-                    return ProcessBindingFailure(connection, bindingFailureMessage);
+                    await ProcessBindingFailure(connection, bindingFailureMessage);
+                    break;
 
                 case InvocationMessage invocationMessage:
                     Log.ReceivedHubInvocation(_logger, invocationMessage);
-                    return ProcessInvocation(connection, invocationMessage, isStreamedInvocation: false);
+                    await ProcessInvocation(connection, invocationMessage, isStreamedInvocation: false);
+                    break;
 
                 case StreamInvocationMessage streamInvocationMessage:
                     Log.ReceivedStreamHubInvocation(_logger, streamInvocationMessage);
-                    return ProcessInvocation(connection, streamInvocationMessage, isStreamedInvocation: true);
+                    await ProcessInvocation(connection, streamInvocationMessage, isStreamedInvocation: true);
+                    break;
 
                 case CancelInvocationMessage cancelInvocationMessage:
                     // Check if there is an associated active stream and cancel it if it exists.
@@ -115,8 +115,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal
                     Log.UnsupportedMessageReceived(_logger, hubMessage.GetType().FullName);
                     throw new NotSupportedException($"Received unsupported message: {hubMessage}");
             }
-
-            return Task.CompletedTask;
         }
 
         private Task ProcessBindingFailure(HubConnectionContext connection, InvocationBindingFailureMessage bindingFailureMessage)
@@ -141,19 +139,29 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             return descriptor.ParameterTypes;
         }
 
-        private Task ProcessInvocation(HubConnectionContext connection,
+        private async Task ProcessInvocation(HubConnectionContext connection,
             HubMethodInvocationMessage hubMethodInvocationMessage, bool isStreamedInvocation)
         {
-            if (!_methods.TryGetValue(hubMethodInvocationMessage.Target, out var descriptor))
+            try
             {
-                // Send an error to the client. Then let the normal completion process occur
-                Log.UnknownHubMethod(_logger, hubMethodInvocationMessage.Target);
-                return connection.WriteAsync(CompletionMessage.WithError(
-                    hubMethodInvocationMessage.InvocationId, $"Unknown hub method '{hubMethodInvocationMessage.Target}'")).AsTask();
+                // If an unexpected exception occurs then we want to kill the entire connection
+                // by ending the processing loop
+                if (!_methods.TryGetValue(hubMethodInvocationMessage.Target, out var descriptor))
+                {
+                    // Send an error to the client. Then let the normal completion process occur
+                    Log.UnknownHubMethod(_logger, hubMethodInvocationMessage.Target);
+                    await connection.WriteAsync(CompletionMessage.WithError(
+                        hubMethodInvocationMessage.InvocationId, $"Unknown hub method '{hubMethodInvocationMessage.Target}'"));
+                }
+                else
+                {
+                    await Invoke(descriptor, connection, hubMethodInvocationMessage, isStreamedInvocation);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                return Invoke(descriptor, connection, hubMethodInvocationMessage, isStreamedInvocation);
+                // Abort the entire connection if the invocation fails in an unexpected way
+                connection.Abort(ex);
             }
         }
 
@@ -322,19 +330,14 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             hub.Groups = _hubContext.Groups;
         }
 
-        private Task<bool> IsHubMethodAuthorized(IServiceProvider provider, ClaimsPrincipal principal, IList<IAuthorizeData> policies)
+        private async Task<bool> IsHubMethodAuthorized(IServiceProvider provider, ClaimsPrincipal principal, IList<IAuthorizeData> policies)
         {
             // If there are no policies we don't need to run auth
             if (!policies.Any())
             {
-                return TaskCache.True;
+                return true;
             }
 
-            return IsHubMethodAuthorizedSlow(provider, principal, policies);
-        }
-
-        private static async Task<bool> IsHubMethodAuthorizedSlow(IServiceProvider provider, ClaimsPrincipal principal, IList<IAuthorizeData> policies)
-        {
             var authService = provider.GetRequiredService<IAuthorizationService>();
             var policyProvider = provider.GetRequiredService<IAuthorizationPolicyProvider>();
 
