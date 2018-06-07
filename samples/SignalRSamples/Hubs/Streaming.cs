@@ -17,7 +17,7 @@ namespace SignalRSamples.Hubs
                              .Select((_, index) => index)
                              .Take(count);
 
-            return observable.AsChannelReader(Context.ConnectionAborted);
+            return observable.AsChannelReader();
         }
 
         public ChannelReader<int> ChannelCounter(int count, int delay)
