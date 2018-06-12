@@ -12,8 +12,8 @@ export function delay(durationInMilliseconds: number): Promise<void> {
 export class PromiseSource<T = void> implements Promise<T> {
     public promise: Promise<T>;
 
-    private resolver: (value?: T | PromiseLike<T>) => void;
-    private rejecter: (reason?: any) => void;
+    private resolver!: (value?: T | PromiseLike<T>) => void;
+    private rejecter!: (reason?: any) => void;
 
     constructor() {
         this.promise = new Promise<T>((resolve, reject) => {
@@ -36,5 +36,28 @@ export class PromiseSource<T = void> implements Promise<T> {
     }
     public catch<TResult = never>(onrejected?: (reason: any) => TResult | PromiseLike<TResult>): Promise<T | TResult> {
         return this.promise.catch(onrejected);
+    }
+}
+
+export class SyncPoint {
+    private atSyncPoint: PromiseSource;
+    private continueFromSyncPoint: PromiseSource;
+
+    constructor() {
+        this.atSyncPoint = new PromiseSource();
+        this.continueFromSyncPoint = new PromiseSource();
+    }
+
+    public waitForSyncPoint(): Promise<void> {
+        return this.atSyncPoint.promise;
+    }
+
+    public continue() {
+        this.continueFromSyncPoint.resolve();
+    }
+
+    public waitToContinue(): Promise<void> {
+        this.atSyncPoint.resolve();
+        return this.continueFromSyncPoint.promise;
     }
 }
