@@ -13,6 +13,15 @@ import { NullLogger } from "../src/Loggers";
 import { TestHttpClient } from "./TestHttpClient";
 import { PromiseSource } from "./Utils";
 
+const allTransportsNegotiateResponse = {
+    availableTransports: [
+        { transport: "WebSockets", transferFormats: ["Text", "Binary"] },
+        { transport: "ServerSentEvents", transferFormats: ["Text"] },
+        { transport: "LongPolling", transferFormats: ["Text", "Binary"] },
+    ],
+    connectionId: "abc123",
+};
+
 const longPollingNegotiateResponse = {
     availableTransports: [
         { transport: "LongPolling", transferFormats: ["Text", "Binary"] },
@@ -28,17 +37,17 @@ describe("HubConnectionBuilder", () => {
     eachMissingValue((val, name) => {
         it(`configureLogging throws if logger is ${name}`, () => {
             const builder = new HubConnectionBuilder();
-            expect(() => builder.configureLogging(val!)).toThrow("The 'logging' argument is required.");
+            expect(() => builder.configureLogging(val)).toThrow("The 'logging' argument is required.");
         });
 
         it(`withUrl throws if url is ${name}`, () => {
             const builder = new HubConnectionBuilder();
-            expect(() => builder.withUrl(val!)).toThrow("The 'url' argument is required.");
+            expect(() => builder.withUrl(val)).toThrow("The 'url' argument is required.");
         });
 
         it(`withHubProtocol throws if protocol is ${name}`, () => {
             const builder = new HubConnectionBuilder();
-            expect(() => builder.withHubProtocol(val!)).toThrow("The 'protocol' argument is required.");
+            expect(() => builder.withHubProtocol(val)).toThrow("The 'protocol' argument is required.");
         });
     });
 
@@ -71,10 +80,15 @@ describe("HubConnectionBuilder", () => {
     it("can configure transport type", async () => {
         const protocol = new TestProtocol();
 
+        const pollSent = new PromiseSource<HttpRequest>();
+        const pollCompleted = new PromiseSource<HttpResponse>();
+        const negotiateReceived = new PromiseSource<HttpRequest>();
+        const testClient = createTestClient(pollSent, pollCompleted.promise, allTransportsNegotiateResponse);
+
         const builder = createConnectionBuilder()
             .withUrl("http://example.com", HttpTransportType.WebSockets)
             .withHubProtocol(protocol);
-        expect(builder.httpConnectionOptions!.transport).toBe(HttpTransportType.WebSockets);
+        expect(builder.httpConnectionOptions.transport).toBe(HttpTransportType.WebSockets);
     });
 
     it("can configure hub protocol", async () => {
@@ -187,8 +201,7 @@ class TestProtocol implements IHubProtocol {
         throw new Error("Method not implemented.");
     }
     public writeMessage(message: HubMessage): string | ArrayBuffer {
-        // builds ping message in the `hubConnection` constructor
-        return "";
+        throw new Error("Method not implemented.");
     }
 }
 

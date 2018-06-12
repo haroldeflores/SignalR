@@ -1,7 +1,7 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-import { HubConnection, HubConnectionState } from "../src/HubConnection";
+import { HubConnection } from "../src/HubConnection";
 import { IConnection } from "../src/IConnection";
 import { HubMessage, IHubProtocol, MessageType } from "../src/IHubProtocol";
 import { ILogger, LogLevel } from "../src/ILogger";
@@ -13,7 +13,7 @@ import { TextMessageFormat } from "../src/TextMessageFormat";
 
 import { delay, PromiseSource } from "./Utils";
 
-function createHubConnection(connection: IConnection, logger?: ILogger | null, protocol?: IHubProtocol | null) {
+function createHubConnection(connection: IConnection, logger?: ILogger, protocol?: IHubProtocol) {
     return HubConnection.create(connection, logger || NullLogger.instance, protocol || new JsonHubProtocol());
 }
 
@@ -34,52 +34,6 @@ describe("HubConnection", () => {
                 await hubConnection.stop();
             }
         });
-
-        it("state connected", async () => {
-            const connection = new TestConnection();
-            const hubConnection = createHubConnection(connection);
-            expect(hubConnection.state).toBe(HubConnectionState.Disconnected);
-            try {
-                await hubConnection.start();
-                expect(hubConnection.state).toBe(HubConnectionState.Connected);
-            } finally {
-                await hubConnection.stop();
-            }
-        });
-    });
-
-    describe("ping", () => {
-        it("automatically sends multiple pings", async () => {
-            const connection = new TestConnection();
-            const hubConnection = createHubConnection(connection);
-
-            hubConnection.keepAliveIntervalInMilliseconds = 5;
-
-            try {
-                await hubConnection.start();
-                await delay(500);
-
-                const numPings = connection.sentData.filter((s) => JSON.parse(s).type === MessageType.Ping).length;
-                expect(numPings).toBeGreaterThanOrEqual(2);
-            } finally {
-                await hubConnection.stop();
-            }
-        });
-    });
-
-    describe("stop", () => {
-        it("state disconnected", async () => {
-            const connection = new TestConnection();
-            const hubConnection = createHubConnection(connection);
-            expect(hubConnection.state).toBe(HubConnectionState.Disconnected);
-            try {
-                await hubConnection.start();
-                expect(hubConnection.state).toBe(HubConnectionState.Connected);
-            } finally {
-                await hubConnection.stop();
-                expect(hubConnection.state).toBe(HubConnectionState.Disconnected);
-            }
-        });
     });
 
     describe("send", () => {
@@ -88,9 +42,7 @@ describe("HubConnection", () => {
 
             const hubConnection = createHubConnection(connection);
             try {
-                // We don't actually care to wait for the send.
-                // tslint:disable-next-line:no-floating-promises
-                hubConnection.send("testMethod", "arg", 42)
+                const invokePromise = hubConnection.send("testMethod", "arg", 42)
                     .catch((_) => { }); // Suppress exception and unhandled promise rejection warning.
 
                 // Verify the message is sent
@@ -105,7 +57,7 @@ describe("HubConnection", () => {
                 });
             } finally {
                 // Close the connection
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
     });
@@ -116,9 +68,7 @@ describe("HubConnection", () => {
 
             const hubConnection = createHubConnection(connection);
             try {
-                // We don't actually care to wait for the send.
-                // tslint:disable-next-line:no-floating-promises
-                hubConnection.invoke("testMethod", "arg", 42)
+                const invokePromise = hubConnection.invoke("testMethod", "arg", 42)
                     .catch((_) => { }); // Suppress exception and unhandled promise rejection warning.
 
                 // Verify the message is sent
@@ -135,7 +85,7 @@ describe("HubConnection", () => {
 
             } finally {
                 // Close the connection
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -157,7 +107,7 @@ describe("HubConnection", () => {
                 // message only contained handshake response
                 expect(protocolCalled).toEqual(false);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -180,12 +130,12 @@ describe("HubConnection", () => {
                 // message only contained handshake response
                 expect(protocolCalled).toEqual(false);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
         it("can process handshake and additional messages from binary", async () => {
-            let receivedProcotolData: ArrayBuffer | undefined;
+            let receivedProcotolData: ArrayBuffer;
 
             const mockProtocol = new TestProtocol(TransferFormat.Binary);
             mockProtocol.onreceive = (d) => receivedProcotolData = d as ArrayBuffer;
@@ -206,14 +156,14 @@ describe("HubConnection", () => {
                 connection.receiveBinary(new Uint8Array(data).buffer);
 
                 // left over data is the message pack message
-                expect(receivedProcotolData!.byteLength).toEqual(102);
+                expect(receivedProcotolData.byteLength).toEqual(102);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
         it("can process handshake and additional messages from text", async () => {
-            let receivedProcotolData: string | undefined;
+            let receivedProcotolData: string;
 
             const mockProtocol = new TestProtocol(TransferFormat.Text);
             mockProtocol.onreceive = (d) => receivedProcotolData = d as string;
@@ -227,7 +177,7 @@ describe("HubConnection", () => {
 
                 expect(receivedProcotolData).toEqual("{\"type\":6}" + TextMessageFormat.RecordSeparator);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -243,7 +193,7 @@ describe("HubConnection", () => {
 
                 await expect(invokePromise).rejects.toThrow("foo");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -259,7 +209,7 @@ describe("HubConnection", () => {
 
                 expect(await invokePromise).toBe("foo");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -271,9 +221,9 @@ describe("HubConnection", () => {
             connection.receiveHandshakeResponse();
 
             const invokePromise = hubConnection.invoke("testMethod");
-            await hubConnection.stop();
+            hubConnection.stop();
 
-            await expect(invokePromise).rejects.toThrow("Invocation canceled due to connection being closed.");
+            expect(invokePromise).rejects.toThrow("Invocation canceled due to connection being closed.");
         });
 
         it("completes pending invocations when connection is lost", async () => {
@@ -285,11 +235,11 @@ describe("HubConnection", () => {
 
                 const invokePromise = hubConnection.invoke("testMethod");
                 // Typically this would be called by the transport
-                connection.onclose!(new Error("Connection lost"));
+                connection.onclose(new Error("Connection lost"));
 
-                await expect(invokePromise).rejects.toThrow("Connection lost");
+                expect(invokePromise).rejects.toThrow("Connection lost");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
     });
@@ -318,7 +268,7 @@ describe("HubConnection", () => {
 
                 expect(warnings).toEqual(["No client method with the name 'message' found."]);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -350,7 +300,7 @@ describe("HubConnection", () => {
 
                 expect(warnings).toEqual(["No client method with the name 'message' found."]);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -386,7 +336,7 @@ describe("HubConnection", () => {
 
                 expect(count).toBe(2);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -422,7 +372,7 @@ describe("HubConnection", () => {
 
                 expect(count).toBe(3);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -447,7 +397,7 @@ describe("HubConnection", () => {
 
                 expect(count).toBe(1);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -470,7 +420,7 @@ describe("HubConnection", () => {
 
                 expect(value).toBe("test");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -478,14 +428,14 @@ describe("HubConnection", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
-                let closeError: Error | undefined;
+                let closeError: Error = null;
                 hubConnection.onclose((e) => closeError = e);
 
                 connection.receiveHandshakeResponse("Error!");
 
-                expect(closeError!.message).toEqual("Server returned handshake error: Error!");
+                expect(closeError.message).toEqual("Server returned handshake error: Error!");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -494,7 +444,7 @@ describe("HubConnection", () => {
             const hubConnection = createHubConnection(connection);
             try {
                 let isClosed = false;
-                let closeError: Error | undefined;
+                let closeError: Error = null;
                 hubConnection.onclose((e) => {
                     isClosed = true;
                     closeError = e;
@@ -507,9 +457,9 @@ describe("HubConnection", () => {
                 });
 
                 expect(isClosed).toEqual(true);
-                expect(closeError).toBeUndefined();
+                expect(closeError).toEqual(null);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -518,7 +468,7 @@ describe("HubConnection", () => {
             const hubConnection = createHubConnection(connection);
             try {
                 let isClosed = false;
-                let closeError: Error | undefined;
+                let closeError: Error = null;
                 hubConnection.onclose((e) => {
                     isClosed = true;
                     closeError = e;
@@ -532,9 +482,9 @@ describe("HubConnection", () => {
                 });
 
                 expect(isClosed).toEqual(true);
-                expect(closeError!.message).toEqual("Server returned an error on close: Error!");
+                expect(closeError.message).toEqual("Server returned an error on close: Error!");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -560,7 +510,7 @@ describe("HubConnection", () => {
                 expect(numInvocations1).toBe(1);
                 expect(numInvocations2).toBe(1);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -594,7 +544,7 @@ describe("HubConnection", () => {
 
                 expect(numInvocations).toBe(1);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -606,7 +556,7 @@ describe("HubConnection", () => {
                 hubConnection.on("message", (t) => { });
                 hubConnection.on("message", () => { });
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -626,12 +576,12 @@ describe("HubConnection", () => {
             try {
                 connection.receiveHandshakeResponse();
 
-                hubConnection.on(null!, undefined!);
-                hubConnection.on(undefined!, null!);
-                hubConnection.on("message", null!);
-                hubConnection.on("message", undefined!);
-                hubConnection.on(null!, () => { });
-                hubConnection.on(undefined!, () => { });
+                hubConnection.on(null, undefined);
+                hubConnection.on(undefined, null);
+                hubConnection.on("message", null);
+                hubConnection.on("message", undefined);
+                hubConnection.on(null, () => { });
+                hubConnection.on(undefined, () => { });
 
                 // invoke a method to make sure we are not trying to use null/undefined
                 connection.receive({
@@ -644,14 +594,14 @@ describe("HubConnection", () => {
 
                 expect(warnings).toEqual(["No client method with the name 'message' found."]);
 
-                hubConnection.off(null!, undefined!);
-                hubConnection.off(undefined!, null!);
-                hubConnection.off("message", null!);
-                hubConnection.off("message", undefined!);
-                hubConnection.off(null!, () => { });
-                hubConnection.off(undefined!, () => { });
+                hubConnection.off(null, undefined);
+                hubConnection.off(undefined, null);
+                hubConnection.off("message", null);
+                hubConnection.off("message", undefined);
+                hubConnection.off(null, () => { });
+                hubConnection.off(undefined, () => { });
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
     });
@@ -662,7 +612,7 @@ describe("HubConnection", () => {
 
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.stream("testStream", "arg", 42);
+                const invokePromise = hubConnection.stream("testStream", "arg", 42);
 
                 // Verify the message is sent
                 expect(connection.sentData.length).toBe(1);
@@ -677,9 +627,9 @@ describe("HubConnection", () => {
                 });
 
                 // Close the connection
-                await hubConnection.stop();
+                hubConnection.stop();
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -695,9 +645,9 @@ describe("HubConnection", () => {
 
                 connection.receive({ type: MessageType.Completion, invocationId: connection.lastInvocationId, error: "foo" });
 
-                await expect(observer.completed).rejects.toThrow("Error: foo");
+                expect(observer.completed).rejects.toThrow("Error: foo");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -715,7 +665,7 @@ describe("HubConnection", () => {
 
                 expect(await observer.completed).toEqual([]);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -727,11 +677,11 @@ describe("HubConnection", () => {
                 const observer = new TestObserver();
                 hubConnection.stream<any>("testMethod")
                     .subscribe(observer);
-                await hubConnection.stop();
+                hubConnection.stop();
 
-                await expect(observer.completed).rejects.toThrow("Error: Invocation canceled due to connection being closed.");
+                expect(observer.completed).rejects.toThrow("Error: Invocation canceled due to connection being closed.");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -745,11 +695,11 @@ describe("HubConnection", () => {
                     .subscribe(observer);
 
                 // Typically this would be called by the transport
-                connection.onclose!(new Error("Connection lost"));
+                connection.onclose(new Error("Connection lost"));
 
-                await expect(observer.completed).rejects.toThrow("Error: Connection lost");
+                expect(observer.completed).rejects.toThrow("Error: Connection lost");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -775,7 +725,7 @@ describe("HubConnection", () => {
                 connection.receive({ type: MessageType.Completion, invocationId: connection.lastInvocationId });
                 expect(await observer.completed).toEqual([1, 2, 3]);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -784,13 +734,13 @@ describe("HubConnection", () => {
 
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.stream("testMethod").subscribe(NullSubscriber.instance);
+                const observer = hubConnection.stream("testMethod").subscribe(NullSubscriber.instance);
 
                 // Typically this would be called by the transport
                 // triggers observer.error()
-                connection.onclose!(new Error("Connection lost"));
+                connection.onclose(new Error("Connection lost"));
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -799,17 +749,17 @@ describe("HubConnection", () => {
 
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.stream("testMethod").subscribe(NullSubscriber.instance);
+                const observer = hubConnection.stream("testMethod").subscribe(NullSubscriber.instance);
 
                 // Send completion to trigger observer.complete()
                 // Expectation is connection.receive will not to throw
                 connection.receive({ type: MessageType.Completion, invocationId: connection.lastInvocationId });
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
-        it("can be canceled", async () => {
+        it("can be canceled", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
@@ -835,7 +785,7 @@ describe("HubConnection", () => {
                     type: MessageType.CancelInvocation,
                 });
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
     });
@@ -849,10 +799,10 @@ describe("HubConnection", () => {
                 hubConnection.onclose((e) => invocations++);
                 hubConnection.onclose((e) => invocations++);
                 // Typically this would be called by the transport
-                connection.onclose!();
+                connection.onclose();
                 expect(invocations).toBe(2);
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -860,14 +810,14 @@ describe("HubConnection", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
-                let error: Error | undefined;
+                let error: Error;
                 hubConnection.onclose((e) => error = e);
 
                 // Typically this would be called by the transport
-                connection.onclose!(new Error("Test error."));
-                expect(error!.message).toBe("Test error.");
+                connection.onclose(new Error("Test error."));
+                expect(error.message).toBe("Test error.");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -875,28 +825,13 @@ describe("HubConnection", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.onclose(null!);
-                hubConnection.onclose(undefined!);
+                hubConnection.onclose(null);
+                hubConnection.onclose(undefined);
                 // Typically this would be called by the transport
-                connection.onclose!();
+                connection.onclose();
                 // expect no errors
             } finally {
-                await hubConnection.stop();
-            }
-        });
-
-        it("state disconnected", async () => {
-            const connection = new TestConnection();
-            const hubConnection = createHubConnection(connection);
-            try {
-                let state: HubConnectionState | undefined;
-                hubConnection.onclose((e) => state = hubConnection.state);
-                // Typically this would be called by the transport
-                connection.onclose!();
-
-                expect(state).toBe(HubConnectionState.Disconnected);
-            } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
     });
@@ -915,7 +850,7 @@ describe("HubConnection", () => {
 
                 expect(await invokePromise).toBe("foo");
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -923,24 +858,29 @@ describe("HubConnection", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.serverTimeoutInMilliseconds = 200;
+                hubConnection.serverTimeoutInMilliseconds = 100;
 
                 const p = new PromiseSource<Error>();
                 hubConnection.onclose((e) => p.resolve(e));
 
                 await hubConnection.start();
 
-                for (let i = 0; i < 6; i++) {
-                    await pingAndWait(connection);
-                }
+                await connection.receive({ type: MessageType.Ping });
+                await delay(50);
+                await connection.receive({ type: MessageType.Ping });
+                await delay(50);
+                await connection.receive({ type: MessageType.Ping });
+                await delay(50);
+                await connection.receive({ type: MessageType.Ping });
+                await delay(50);
 
-                await connection.stop();
+                connection.stop();
 
                 const error = await p.promise;
 
                 expect(error).toBeUndefined();
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -948,7 +888,7 @@ describe("HubConnection", () => {
             const connection = new TestConnection();
             const hubConnection = createHubConnection(connection);
             try {
-                hubConnection.serverTimeoutInMilliseconds = 200;
+                hubConnection.serverTimeoutInMilliseconds = 100;
 
                 const p = new PromiseSource<Error>();
                 hubConnection.onclose((e) => p.resolve(e));
@@ -959,17 +899,20 @@ describe("HubConnection", () => {
 
                 await hubConnection.start();
 
-                for (let i = 0; i < 6; i++) {
-                    await pingAndWait(connection);
-                }
+                await connection.receive({ type: MessageType.Ping });
+                await delay(50);
+                await connection.receive({ type: MessageType.Ping });
+                await delay(50);
+                await connection.receive({ type: MessageType.Ping });
+                await delay(50);
 
-                await connection.stop();
+                connection.stop();
 
                 const error = await p.promise;
 
                 expect(error).toBeUndefined();
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
 
@@ -988,31 +931,14 @@ describe("HubConnection", () => {
 
                 expect(error).toEqual(new Error("Server timeout elapsed without receiving a message from the server."));
             } finally {
-                await hubConnection.stop();
+                hubConnection.stop();
             }
         });
     });
 });
 
-async function pingAndWait(connection: TestConnection): Promise<void> {
-    await connection.receive({ type: MessageType.Ping });
-    await delay(50);
-}
-
 class TestConnection implements IConnection {
     public readonly features: any = {};
-
-    public onreceive: ((data: string | ArrayBuffer) => void) | null;
-    public onclose: ((error?: Error) => void) | null;
-    public sentData: any[];
-    public lastInvocationId: string | null;
-
-    constructor() {
-        this.onreceive = null;
-        this.onclose = null;
-        this.sentData = [];
-        this.lastInvocationId = null;
-    }
 
     public start(): Promise<void> {
         return Promise.resolve();
@@ -1045,22 +971,21 @@ class TestConnection implements IConnection {
 
     public receive(data: any): void {
         const payload = JSON.stringify(data);
-        this.invokeOnReceive(TextMessageFormat.write(payload));
+        this.onreceive(TextMessageFormat.write(payload));
     }
 
     public receiveText(data: string) {
-        this.invokeOnReceive(data);
+        this.onreceive(data);
     }
 
     public receiveBinary(data: ArrayBuffer) {
-        this.invokeOnReceive(data);
+        this.onreceive(data);
     }
 
-    private invokeOnReceive(data: string | ArrayBuffer) {
-        if (this.onreceive) {
-            this.onreceive(data);
-        }
-    }
+    public onreceive: (data: string | ArrayBuffer) => void;
+    public onclose: (error?: Error) => void;
+    public sentData: any[];
+    public lastInvocationId: string;
 }
 
 class TestProtocol implements IHubProtocol {
@@ -1069,11 +994,10 @@ class TestProtocol implements IHubProtocol {
 
     public readonly transferFormat: TransferFormat;
 
-    public onreceive: ((data: string | ArrayBuffer) => void) | null;
+    public onreceive: (data: string | ArrayBuffer) => void;
 
     constructor(transferFormat: TransferFormat) {
         this.transferFormat = transferFormat;
-        this.onreceive = null;
     }
 
     public parseMessages(input: any): HubMessage[] {
@@ -1090,17 +1014,17 @@ class TestProtocol implements IHubProtocol {
 }
 
 class TestObserver implements IStreamSubscriber<any> {
-    public readonly closed: boolean = false;
-    public itemsReceived: any[];
-    private itemsSource: PromiseSource<any[]>;
+    public readonly closed: boolean;
+    public itemsReceived: [any];
+    private itemsSource: PromiseSource<[any]>;
 
-    get completed(): Promise<any[]> {
+    get completed(): Promise<[any]> {
         return this.itemsSource.promise;
     }
 
     constructor() {
-        this.itemsReceived = [];
-        this.itemsSource = new PromiseSource<any[]>();
+        this.itemsReceived = [] as [any];
+        this.itemsSource = new PromiseSource<[any]>();
     }
 
     public next(value: any) {
