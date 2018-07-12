@@ -22,19 +22,19 @@ export class Arg {
 }
 
 export function getDataDetail(data: any, includeContent: boolean): string {
-    let detail = "";
+    let length: string = null;
     if (data instanceof ArrayBuffer) {
-        detail = `Binary data of length ${data.byteLength}`;
+        length = `Binary data of length ${data.byteLength}`;
         if (includeContent) {
-            detail += `. Content: '${formatArrayBuffer(data)}'`;
+            length += `. Content: '${formatArrayBuffer(data)}'`;
         }
     } else if (typeof data === "string") {
-        detail = `String data of length ${data.length}`;
+        length = `String data of length ${data.length}`;
         if (includeContent) {
-            detail += `. Content: '${data}'.`;
+            length += `. Content: '${data}'.`;
         }
     }
-    return detail;
+    return length;
 }
 
 export function formatArrayBuffer(data: ArrayBuffer): string {
@@ -51,15 +51,13 @@ export function formatArrayBuffer(data: ArrayBuffer): string {
     return str.substr(0, str.length - 1);
 }
 
-export async function sendMessage(logger: ILogger, transportName: string, httpClient: HttpClient, url: string, accessTokenFactory: (() => string | Promise<string>) | undefined, content: string | ArrayBuffer, logMessageContent: boolean): Promise<void> {
+export async function sendMessage(logger: ILogger, transportName: string, httpClient: HttpClient, url: string, accessTokenFactory: () => string | Promise<string>, content: string | ArrayBuffer, logMessageContent: boolean): Promise<void> {
     let headers;
-    if (accessTokenFactory) {
-        const token = await accessTokenFactory();
-        if (token) {
-            headers = {
-                ["Authorization"]: `Bearer ${token}`,
-            };
-        }
+    const token = await accessTokenFactory();
+    if (token) {
+        headers = {
+            ["Authorization"]: `Bearer ${token}`,
+        };
     }
 
     logger.log(LogLevel.Trace, `(${transportName} transport) sending data. ${getDataDetail(content, logMessageContent)}.`);
