@@ -5,7 +5,6 @@
         "target": "es5",
         "sourceMap": true,
         "moduleResolution": "node",
-        "importHelpers": true,
         "inlineSources": true,
         "emitDecoratorMetadata": true,
         "experimentalDecorators": true,
@@ -14,6 +13,7 @@
         "suppressImplicitAnyIndexErrors": true,
         "noEmitOnError": true,
         "stripInternal": true,
+        "strict": true,
         "lib": [ "es5", "es2015.promise", "es2015.iterable", "dom" ],
         "baseUrl": ".",
         "paths": {
