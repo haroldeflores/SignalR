@@ -375,32 +375,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         }
 
         [Fact]
-        public async Task ConnectionClosesOnServerWithPartialHandshakeMessageAndCompletedPipe()
-        {
-            var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT));
-
-            using (var client = new TestClient())
-            {
-                // partial handshake
-                var payload = Encoding.UTF8.GetBytes("{\"protocol\": \"json\",\"ver");
-                await client.Connection.Application.Output.WriteAsync(payload).OrTimeout();
-
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler, sendHandshakeRequestMessage: false, expectedHandshakeResponseMessage: false);
-                // Complete the pipe to 'close' the connection
-                client.Connection.Application.Output.Complete();
-
-                // This will never complete as the pipe was completed and nothing can be written to it
-                var handshakeReadTask =  client.ReadAsync(true);
-
-                // Check that the connection was closed on the server
-                await connectionHandlerTask.OrTimeout();
-                Assert.False(handshakeReadTask.IsCompleted);
-
-                client.Dispose();
-            }
-        }
-
-        [Fact]
         public async Task LifetimeManagerOnDisconnectedAsyncCalledIfLifetimeManagerOnConnectedAsyncThrows()
         {
             var mockLifetimeManager = new Mock<HubLifetimeManager<Hub>>();
@@ -2354,6 +2328,30 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 // Shut down
                 client.Dispose();
 
+                await connectionHandlerTask.OrTimeout();
+            }
+        }
+
+        [Fact]
+        public async Task ServerReportsProtocolMinorVersion()
+        {
+            var testProtocol = new Mock<IHubProtocol>();
+            testProtocol.Setup(m => m.Name).Returns("CustomProtocol");
+            testProtocol.Setup(m => m.MinorVersion).Returns(112);
+            testProtocol.Setup(m => m.IsVersionSupported(It.IsAny<int>())).Returns(true);
+            testProtocol.Setup(m => m.TransferFormat).Returns(TransferFormat.Binary);
+            
+            var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT),
+                (services) => services.AddSingleton<IHubProtocol>(testProtocol.Object));
+
+            using (var client = new TestClient(protocol: testProtocol.Object))
+            {
+                var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
+
+                Assert.NotNull(client.HandshakeResponseMessage);
+                Assert.Equal(112, client.HandshakeResponseMessage.MinorVersion);
+
+                client.Dispose();
                 await connectionHandlerTask.OrTimeout();
             }
         }
