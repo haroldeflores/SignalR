@@ -16,7 +16,6 @@ using Microsoft.AspNetCore.Http.Connections.Features;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Newtonsoft.Json;
@@ -103,11 +102,9 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             {
                 var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
 
-                await client.SendInvocationAsync(nameof(AbortHub.Kill)).OrTimeout();
+                await client.InvokeAsync(nameof(AbortHub.Kill));
 
                 await connectionHandlerTask.OrTimeout();
-
-                Assert.Null(client.TryRead());
             }
         }
 
@@ -374,32 +371,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 client.Dispose();
 
                 await connectionHandlerTask.OrTimeout();
-            }
-        }
-
-        [Fact]
-        public async Task ConnectionClosesOnServerWithPartialHandshakeMessageAndCompletedPipe()
-        {
-            var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT));
-
-            using (var client = new TestClient())
-            {
-                // partial handshake
-                var payload = Encoding.UTF8.GetBytes("{\"protocol\": \"json\",\"ver");
-                await client.Connection.Application.Output.WriteAsync(payload).OrTimeout();
-
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler, sendHandshakeRequestMessage: false, expectedHandshakeResponseMessage: false);
-                // Complete the pipe to 'close' the connection
-                client.Connection.Application.Output.Complete();
-
-                // This will never complete as the pipe was completed and nothing can be written to it
-                var handshakeReadTask =  client.ReadAsync(true);
-
-                // Check that the connection was closed on the server
-                await connectionHandlerTask.OrTimeout();
-                Assert.False(handshakeReadTask.IsCompleted);
-
-                client.Dispose();
             }
         }
 
@@ -2362,21 +2333,25 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         }
 
         [Fact]
-        public async Task ConnectionAbortedIfSendFailsWithProtocolError()
+        public async Task ServerReportsProtocolMinorVersion()
         {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
+            var testProtocol = new Mock<IHubProtocol>();
+            testProtocol.Setup(m => m.Name).Returns("CustomProtocol");
+            testProtocol.Setup(m => m.MinorVersion).Returns(112);
+            testProtocol.Setup(m => m.IsVersionSupported(It.IsAny<int>())).Returns(true);
+            testProtocol.Setup(m => m.TransferFormat).Returns(TransferFormat.Binary);
+            
+            var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT),
+                (services) => services.AddSingleton<IHubProtocol>(testProtocol.Object));
+
+            using (var client = new TestClient(protocol: testProtocol.Object))
             {
-                services.AddSignalR(options => options.EnableDetailedErrors = true);
-            });
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
+                var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
 
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
+                Assert.NotNull(client.HandshakeResponseMessage);
+                Assert.Equal(112, client.HandshakeResponseMessage.MinorVersion);
 
-                await client.SendInvocationAsync(nameof(MethodHub.ProtocolError)).OrTimeout();
-
-                await client.Connected.OrTimeout();
+                client.Dispose();
                 await connectionHandlerTask.OrTimeout();
             }
         }
