@@ -7,12 +7,7 @@ using System.Runtime.CompilerServices;
 
 namespace System.Threading.Tasks
 {
-#if TESTUTILS
-    public
-#else
-    internal
-#endif
-    static class TaskExtensions
+    public static class TaskExtensions
     {
         private const int DefaultTimeout = 5000;
 

@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Text;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -122,11 +121,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             throw new InvalidOperationException("BOOM!");
         }
 
-        public void ThrowHubException()
-        {
-            throw new HubException("This is a hub exception");
-        }
-
         public Task MethodThatYieldsFailedTask()
         {
             return Task.FromException(new InvalidOperationException("BOOM!"));
@@ -159,93 +153,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         public Task SendToCaller(string message)
         {
             return Clients.Caller.SendAsync("Send", message);
-        }
-
-        public Task ProtocolError()
-        {
-            return Clients.Caller.SendAsync("Send", new string('x', 3000), new SelfRef());
-        }
-
-        private class SelfRef
-        {
-            public SelfRef()
-            {
-                Self = this;
-            }
-
-            public SelfRef Self;
-        }
-
-        public async Task<string> StreamingConcat(ChannelReader<string> source)
-        {
-            var sb = new StringBuilder();
-
-            while (await source.WaitToReadAsync())
-            {
-                while (source.TryRead(out var item))
-                {
-                    sb.Append(item);
-                }
-            }
-
-            return sb.ToString();
-        }
-
-        public async Task<int> StreamingSum(ChannelReader<int> source)
-        {
-            var total = 0;
-            while (await source.WaitToReadAsync())
-            {
-                while (source.TryRead(out var item))
-                {
-                    total += item;
-                }
-            }
-            return total;
-        }
-
-        public async Task<List<object>> UploadArray(ChannelReader<object> source)
-        {
-            var results = new List<object>();
-
-            while (await source.WaitToReadAsync())
-            {
-                while (source.TryRead(out var item))
-                {
-                    results.Add(item);
-                }
-            }
-
-            return results;
-        }
-
-        public async Task<string> TestTypeCastingErrors(ChannelReader<int> source)
-        {
-            try
-            {
-                await source.WaitToReadAsync();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(ex.ToString());
-                return "error identified and caught";
-            }
-
-            return "wrong type accepted, this is bad";
-        }
-
-        public async Task<bool> TestCustomErrorPassing(ChannelReader<int> source)
-        {
-            try
-            {
-                await source.WaitToReadAsync();
-            }
-            catch (Exception ex)
-            {
-                return ex.Message == HubConnectionHandlerTests.CustomErrorMessage;
-            }
-
-            return false;
         }
     }
 
@@ -640,28 +547,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
     public interface IVoidReturningTypedHubClient
     {
         void Send(string message);
-    }
-
-    public class ErrorInAbortedTokenHub : Hub
-    {
-        public override Task OnConnectedAsync()
-        {
-            Context.Items[nameof(OnConnectedAsync)] = true;
-
-            Context.ConnectionAborted.Register(() =>
-            {
-                throw new InvalidOperationException("BOOM");
-            });
-
-            return base.OnConnectedAsync();
-        }
-
-        public override Task OnDisconnectedAsync(Exception exception)
-        {
-            Context.Items[nameof(OnDisconnectedAsync)] = true;
-
-            return base.OnDisconnectedAsync(exception);
-        }
     }
 
     public class ConnectionLifetimeHub : Hub

@@ -2,7 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 import { AbortSignal } from "./AbortController";
-import { AbortError, HttpError, TimeoutError } from "./Errors";
+import { HttpError, TimeoutError } from "./Errors";
 import { ILogger, LogLevel } from "./ILogger";
 
 /** Represents an HTTP request. */
@@ -158,22 +158,7 @@ export class DefaultHttpClient extends HttpClient {
     /** @inheritDoc */
     public send(request: HttpRequest): Promise<HttpResponse> {
         return new Promise<HttpResponse>((resolve, reject) => {
-            // Check that abort was not signaled before calling send
-            if (request.abortSignal && request.abortSignal.aborted) {
-                reject(new AbortError());
-                return;
-            }
-
             const xhr = new XMLHttpRequest();
-
-            if (!request.method) {
-                reject(new Error("No method defined."));
-                return;
-            }
-            if (!request.url) {
-                reject(new Error("No url defined."));
-                return;
-            }
 
             xhr.open(request.method, request.url, true);
             xhr.withCredentials = true;
@@ -181,12 +166,9 @@ export class DefaultHttpClient extends HttpClient {
             // Explicitly setting the Content-Type header for React Native on Android platform.
             xhr.setRequestHeader("Content-Type", "text/plain;charset=UTF-8");
 
-            const headers = request.headers;
-            if (headers) {
-                Object.keys(headers)
-                    .forEach((header) => {
-                        xhr.setRequestHeader(header, headers[header]);
-                    });
+            if (request.headers) {
+                Object.keys(request.headers)
+                    .forEach((header) => xhr.setRequestHeader(header, request.headers[header]));
             }
 
             if (request.responseType) {
@@ -196,7 +178,6 @@ export class DefaultHttpClient extends HttpClient {
             if (request.abortSignal) {
                 request.abortSignal.onabort = () => {
                     xhr.abort();
-                    reject(new AbortError());
                 };
             }
 

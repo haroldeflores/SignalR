@@ -7,13 +7,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Linq;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Internal;
 using Microsoft.AspNetCore.SignalR.Client.Internal;
 using Microsoft.AspNetCore.SignalR.Protocol;
@@ -34,12 +33,9 @@ namespace Microsoft.AspNetCore.SignalR.Client
     {
         public static readonly TimeSpan DefaultServerTimeout = TimeSpan.FromSeconds(30); // Server ping rate is 15 sec, this is 2 times that.
         public static readonly TimeSpan DefaultHandshakeTimeout = TimeSpan.FromSeconds(15);
-        public static readonly TimeSpan DefaultKeepAliveInterval = TimeSpan.FromSeconds(15);
 
         // This lock protects the connection state.
         private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
-
-        private static readonly MethodInfo _sendStreamItemsMethod = typeof(HubConnection).GetMethods(BindingFlags.NonPublic | BindingFlags.Instance).Single(m => m.Name.Equals("SendStreamItems"));
 
         // Persistent across all connections
         private readonly ILoggerFactory _loggerFactory;
@@ -48,62 +44,19 @@ namespace Microsoft.AspNetCore.SignalR.Client
         private readonly IServiceProvider _serviceProvider;
         private readonly IConnectionFactory _connectionFactory;
         private readonly ConcurrentDictionary<string, InvocationHandlerList> _handlers = new ConcurrentDictionary<string, InvocationHandlerList>(StringComparer.Ordinal);
-
-        private long _nextActivationServerTimeout;
-        private long _nextActivationSendPing;
         private bool _disposed;
-
-        private CancellationToken _uploadStreamToken;
-
-        private readonly ConnectionLogScope _logScope;
 
         // Transient state to a connection
         private ConnectionState _connectionState;
-        private int _serverProtocolMinorVersion;
 
         public event Func<Exception, Task> Closed;
 
-        // internal for testing purposes
-        internal TimeSpan TickRate { get; set; } = TimeSpan.FromSeconds(1);
-
         /// <summary>
-        /// Gets or sets the server timeout interval for the connection. 
+        /// Gets or sets the server timeout interval for the connection. Changes to this value
+        /// will not be applied until the Keep Alive timer is next reset.
         /// </summary>
-        /// <remarks>
-        /// The client times out if it hasn't heard from the server for `this` long.
-        /// </remarks>
         public TimeSpan ServerTimeout { get; set; } = DefaultServerTimeout;
-
-        /// <summary>
-        /// Gets or sets the interval at which the client sends ping messages.
-        /// </summary>
-        /// <remarks>
-        /// Sending any message resets the timer to the start of the interval.
-        /// </remarks>
-        public TimeSpan KeepAliveInterval { get; set; } = DefaultKeepAliveInterval;
-
-        /// <summary>
-        /// Gets or sets the timeout for the initial handshake.
-        /// </summary>
         public TimeSpan HandshakeTimeout { get; set; } = DefaultHandshakeTimeout;
-
-        /// <summary>
-        /// Indicates the state of the <see cref="HubConnection"/> to the server.
-        /// </summary>
-        public HubConnectionState State
-        {
-            get
-            {
-                // Copy reference for thread-safety
-                var connectionState = _connectionState;
-                if (connectionState == null || connectionState.Stopped)
-                {
-                    return HubConnectionState.Disconnected;
-                }
-
-                return HubConnectionState.Connected;
-            }
-        }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="HubConnection"/> class.
@@ -134,8 +87,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
             _logger = _loggerFactory.CreateLogger<HubConnection>();
-
-            _logScope = new ConnectionLogScope();
         }
 
         /// <summary>
@@ -146,10 +97,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
         public async Task StartAsync(CancellationToken cancellationToken = default)
         {
             CheckDisposed();
-            using (_logger.BeginScope(_logScope))
-            {
-                await StartAsyncCore(cancellationToken).ForceAsync();
-            }
+            await StartAsyncCore(cancellationToken).ForceAsync();
         }
 
         /// <summary>
@@ -160,10 +108,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
         public async Task StopAsync(CancellationToken cancellationToken = default)
         {
             CheckDisposed();
-            using (_logger.BeginScope(_logScope))
-            {
-                await StopAsyncCore(disposing: false).ForceAsync();
-            }
+            await StopAsyncCore(disposing: false).ForceAsync();
         }
 
         // Current plan for IAsyncDisposable is that DisposeAsync will NOT take a CancellationToken
@@ -176,10 +121,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
         {
             if (!_disposed)
             {
-                using (_logger.BeginScope(_logScope))
-                {
-                    await StopAsyncCore(disposing: true).ForceAsync();
-                }
+                await StopAsyncCore(disposing: true).ForceAsync();
             }
         }
 
@@ -203,7 +145,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             // It's OK to be disposed while registering a callback, we'll just never call the callback anyway (as with all the callbacks registered before disposal).
             var invocationHandler = new InvocationHandler(parameterTypes, handler, state);
-            var invocationList = _handlers.AddOrUpdate(methodName, _ => new InvocationHandlerList(invocationHandler),
+            var invocationList = _handlers.AddOrUpdate(methodName, _ => new InvocationHandlerList(invocationHandler) ,
                 (_, invocations) =>
                 {
                     lock (invocations)
@@ -214,17 +156,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 });
 
             return new Subscription(invocationHandler, invocationList);
-        }
-
-        /// <summary>
-        /// Removes all handlers associated with the method with the specified method name.
-        /// </summary>
-        /// <param name="methodName">The name of the hub method from which handlers are being removed</param>
-        public void Remove(string methodName)
-        {
-            CheckDisposed();
-            Log.RemovingHandlers(_logger, methodName);
-            _handlers.TryRemove(methodName, out _);
         }
 
         /// <summary>
@@ -241,13 +172,8 @@ namespace Microsoft.AspNetCore.SignalR.Client
         /// <remarks>
         /// This is a low level method for invoking a streaming hub method on the server. Using an <see cref="HubConnectionExtensions"/> <c>StreamAsChannelAsync</c> extension method is recommended.
         /// </remarks>
-        public async Task<ChannelReader<object>> StreamAsChannelCoreAsync(string methodName, Type returnType, object[] args, CancellationToken cancellationToken = default)
-        {
-            using (_logger.BeginScope(_logScope))
-            {
-                return await StreamAsChannelCoreAsyncCore(methodName, returnType, args, cancellationToken).ForceAsync();
-            }
-        }
+        public async Task<ChannelReader<object>> StreamAsChannelCoreAsync(string methodName, Type returnType, object[] args, CancellationToken cancellationToken = default) =>
+            await StreamAsChannelCoreAsyncCore(methodName, returnType, args, cancellationToken).ForceAsync();
 
         /// <summary>
         /// Invokes a hub method on the server using the specified method name, return type and arguments.
@@ -263,13 +189,8 @@ namespace Microsoft.AspNetCore.SignalR.Client
         /// <remarks>
         /// This is a low level method for invoking a hub method on the server. Using an <see cref="HubConnectionExtensions"/> <c>InvokeAsync</c> extension method is recommended.
         /// </remarks>
-        public async Task<object> InvokeCoreAsync(string methodName, Type returnType, object[] args, CancellationToken cancellationToken = default)
-        {
-            using (_logger.BeginScope(_logScope))
-            {
-                return await InvokeCoreAsyncCore(methodName, returnType, args, cancellationToken).ForceAsync();
-            }
-        }
+        public async Task<object> InvokeCoreAsync(string methodName, Type returnType, object[] args, CancellationToken cancellationToken = default) =>
+            await InvokeCoreAsyncCore(methodName, returnType, args, cancellationToken).ForceAsync();
 
         /// <summary>
         /// Invokes a hub method on the server using the specified method name and arguments.
@@ -282,13 +203,8 @@ namespace Microsoft.AspNetCore.SignalR.Client
         /// <remarks>
         /// This is a low level method for invoking a hub method on the server. Using an <see cref="HubConnectionExtensions"/> <c>SendAsync</c> extension method is recommended.
         /// </remarks>
-        public async Task SendCoreAsync(string methodName, object[] args, CancellationToken cancellationToken = default)
-        {
-            using (_logger.BeginScope(_logScope))
-            {
-                await SendCoreAsyncCore(methodName, args, cancellationToken).ForceAsync();
-            }
-        }
+        public async Task SendCoreAsync(string methodName, object[] args, CancellationToken cancellationToken = default) =>
+            await SendCoreAsyncCore(methodName, args, cancellationToken).ForceAsync();
 
         private async Task StartAsyncCore(CancellationToken cancellationToken)
         {
@@ -330,7 +246,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 // Set this at the end to avoid setting internal state until the connection is real
                 _connectionState = startingConnectionState;
                 _connectionState.ReceiveTask = ReceiveLoop(_connectionState);
-
                 Log.Started(_logger);
             }
             finally
@@ -426,7 +341,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 CheckDisposed();
                 CheckConnectionActive(nameof(StreamAsChannelCoreAsync));
 
-                // I just want an excuse to use 'irq' as a variable name...
                 var irq = InvocationRequest.Stream(cancellationToken, returnType, _connectionState.GetNextId(), _loggerFactory, this, out channel);
                 await InvokeStreamCore(methodName, irq, args, cancellationToken);
 
@@ -443,84 +357,9 @@ namespace Microsoft.AspNetCore.SignalR.Client
             return channel;
         }
 
-        private Dictionary<string, object> PackageStreamingParams(object[] args)
-        {
-            // lazy initialized, to avoid allocation unecessary dictionaries
-            Dictionary<string, object> readers = null;
-
-            for (var i = 0; i < args.Length; i++)
-            {
-                if (ReflectionHelper.IsStreamingType(args[i].GetType()))
-                {
-                    if (readers == null)
-                    {
-                        readers = new Dictionary<string, object>();
-                    }
-
-                    var id = _connectionState.GetNextStreamId();
-                    readers[id] = args[i];
-                    args[i] = new StreamPlaceholder(id);
-
-                    Log.StartingStream(_logger, id);
-                }
-            }
-
-            return readers;
-        }
-
-        private void LaunchStreams(Dictionary<string, object> readers, CancellationToken cancellationToken)
-        {
-            if (readers == null)
-            {
-                // if there were no streaming parameters then readers is never initialized
-                return;
-            }
-            foreach (var kvp in readers)
-            {
-                var reader = kvp.Value;
-
-                // For each stream that needs to be sent, run a "send items" task in the background.
-                // This reads from the channel, attaches streamId, and sends to server.
-                // A single background thread here quickly gets messy.
-                _ = _sendStreamItemsMethod
-                    .MakeGenericMethod(reader.GetType().GetGenericArguments())
-                    .Invoke(this, new object[] { kvp.Key.ToString(), reader, cancellationToken });
-            }
-        }
-
-        // this is called via reflection using the `_sendStreamItems` field 
-        private async Task SendStreamItems<T>(string streamId, ChannelReader<T> reader, CancellationToken token)
-        {
-            Log.StartingStream(_logger, streamId);
-
-            var combinedToken = CancellationTokenSource.CreateLinkedTokenSource(_uploadStreamToken, token).Token;
-
-            string responseError = null;
-            try
-            {
-                while (await reader.WaitToReadAsync(combinedToken))
-                {
-                    while (!combinedToken.IsCancellationRequested && reader.TryRead(out var item))
-                    {
-                        await SendWithLock(new StreamDataMessage(streamId, item));
-                        Log.SendingStreamItem(_logger, streamId);
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                Log.CancelingStream(_logger, streamId);
-                responseError = $"Stream canceled by client.";
-            }
-
-            Log.CompletingStream(_logger, streamId);
-            await SendWithLock(new StreamCompleteMessage(streamId, responseError));
-        }
 
         private async Task<object> InvokeCoreAsyncCore(string methodName, Type returnType, object[] args, CancellationToken cancellationToken)
         {
-            var readers = PackageStreamingParams(args);
-
             CheckDisposed();
             await WaitConnectionLockAsync();
 
@@ -538,20 +377,21 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 ReleaseConnectionLock();
             }
 
-            LaunchStreams(readers, cancellationToken);
-
-            // Wait for this outside the lock, because it won't complete until the server responds
+            // Wait for this outside the lock, because it won't complete until the server responds.
             return await invocationTask;
         }
 
         private async Task InvokeCore(string methodName, InvocationRequest irq, object[] args, CancellationToken cancellationToken)
         {
+            AssertConnectionValid();
+
             Log.PreparingBlockingInvocation(_logger, irq.InvocationId, methodName, irq.ResultType.FullName, args.Length);
 
             // Client invocations are always blocking
             var invocationMessage = new InvocationMessage(irq.InvocationId, methodName, args);
 
             Log.RegisteringInvocation(_logger, invocationMessage.InvocationId);
+
             _connectionState.AddInvocation(irq);
 
             // Trace the full invocation
@@ -577,6 +417,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             var invocationMessage = new StreamInvocationMessage(irq.InvocationId, methodName, args);
 
+            // I just want an excuse to use 'irq' as a variable name...
             Log.RegisteringInvocation(_logger, invocationMessage.InvocationId);
 
             _connectionState.AddInvocation(irq);
@@ -596,7 +437,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
             }
         }
 
-        private async Task SendHubMessage(HubMessage hubMessage, CancellationToken cancellationToken = default)
+        private async Task SendHubMessage(HubInvocationMessage hubMessage, CancellationToken cancellationToken = default)
         {
             AssertConnectionValid();
 
@@ -606,33 +447,25 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             // REVIEW: If a token is passed in and is canceled during FlushAsync it seems to break .Complete()...
             await _connectionState.Connection.Transport.Output.FlushAsync();
-            Log.MessageSent(_logger, hubMessage);
 
-            // We've sent a message, so don't ping for a while
-            ResetSendPing();
+            Log.MessageSent(_logger, hubMessage);
         }
 
         private async Task SendCoreAsyncCore(string methodName, object[] args, CancellationToken cancellationToken)
         {
-            var readers = PackageStreamingParams(args);
-
-            Log.PreparingNonBlockingInvocation(_logger, methodName, args.Length);
-
-            var invocationMessage = new InvocationMessage(null, methodName, args);
-            await SendWithLock(invocationMessage, callerName: nameof(SendCoreAsync));
-
-            LaunchStreams(readers, cancellationToken);
-        }
-
-        private async Task SendWithLock(HubMessage message, CancellationToken cancellationToken = default, [CallerMemberName] string callerName = "")
-        {
             CheckDisposed();
+
             await WaitConnectionLockAsync();
             try
             {
-                CheckConnectionActive(callerName);
                 CheckDisposed();
-                await SendHubMessage(message, cancellationToken);
+                CheckConnectionActive(nameof(SendCoreAsync));
+
+                Log.PreparingNonBlockingInvocation(_logger, methodName, args.Length);
+
+                var invocationMessage = new InvocationMessage(null, methodName, args);
+
+                await SendHubMessage(invocationMessage, cancellationToken);
             }
             finally
             {
@@ -642,9 +475,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
         private async Task<(bool close, Exception exception)> ProcessMessagesAsync(HubMessage message, ConnectionState connectionState)
         {
-            Log.ResettingKeepAliveTimer(_logger);
-            ResetTimeout();
-
             InvocationRequest irq;
             switch (message)
             {
@@ -661,15 +491,15 @@ namespace Microsoft.AspNetCore.SignalR.Client
                     if (!connectionState.TryRemoveInvocation(completion.InvocationId, out irq))
                     {
                         Log.DroppedCompletionMessage(_logger, completion.InvocationId);
-                        break;
                     }
-
-                    DispatchInvocationCompletion(completion, irq);
-                    irq.Dispose();
-
+                    else
+                    {
+                        DispatchInvocationCompletion(completion, irq);
+                        irq.Dispose();
+                    }
                     break;
                 case StreamItemMessage streamItem:
-                    // if there's no open StreamInvocation with the given id, then complete with an error
+                    // Complete the invocation with an error, we don't support streaming (yet)
                     if (!connectionState.TryGetInvocation(streamItem.InvocationId, out irq))
                     {
                         Log.DroppedStreamMessage(_logger, streamItem.InvocationId);
@@ -690,7 +520,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
                     }
                 case PingMessage _:
                     Log.ReceivedPing(_logger);
-                    // timeout is reset above, on receiving any message
+                    // Nothing to do on receipt of a ping.
                     break;
                 default:
                     throw new InvalidOperationException($"Unexpected message type: {message.GetType().FullName}");
@@ -808,8 +638,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
                                             $"Unable to complete handshake with the server due to an error: {message.Error}");
                                     }
 
-                                    _serverProtocolMinorVersion = message.MinorVersion;
-
                                     break;
                                 }
                             }
@@ -828,12 +656,11 @@ namespace Microsoft.AspNetCore.SignalR.Client
                     }
                 }
             }
-            
-            // shutdown if we're unable to read handshake
             // Ignore HubException because we throw it when we receive a handshake response with an error
-            // And because we already have the error, we don't need to log that the handshake failed
+            // And we don't need to log that the handshake failed
             catch (Exception ex) when (!(ex is HubException))
             {
+                // shutdown if we're unable to read handshake
                 Log.ErrorReceivingHandshakeResponse(_logger, ex);
                 throw;
             }
@@ -848,13 +675,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
 
             Log.ReceiveLoopStarting(_logger);
 
-            // Performs periodic tasks -- here sending pings and checking timeout
-            // Disposed with `timer.Stop()` in the finally block below
-            var timer = new TimerAwaitable(TickRate, TickRate);
-            _ = TimerLoop(timer);
-
-            var uploadStreamSource = new CancellationTokenSource();
-            _uploadStreamToken = uploadStreamSource.Token;
+            var timeoutTimer = StartTimeoutTimer(connectionState);
 
             try
             {
@@ -872,6 +693,8 @@ namespace Microsoft.AspNetCore.SignalR.Client
                         }
                         else if (!buffer.IsEmpty)
                         {
+                            ResetTimeoutTimer(timeoutTimer);
+
                             Log.ProcessingMessage(_logger, buffer.Length);
 
                             var close = false;
@@ -909,7 +732,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
                     finally
                     {
                         // The buffer was sliced up to where it was consumed, so we can just advance to the start.
-                        // We mark examined as `buffer.End` so that if we didn't receive a full frame, we'll wait for more data
+                        // We mark examined as buffer.End so that if we didn't receive a full frame, we'll wait for more data
                         // before yielding the read again.
                         connectionState.Connection.Transport.Input.AdvanceTo(buffer.Start, buffer.End);
                     }
@@ -919,11 +742,6 @@ namespace Microsoft.AspNetCore.SignalR.Client
             {
                 Log.ServerDisconnectedWithError(_logger, ex);
                 connectionState.CloseException = ex;
-            }
-            finally
-            {
-                timer.Stop();
-                uploadStreamSource.Cancel();
             }
 
             // Clear the connectionState field
@@ -938,6 +756,9 @@ namespace Microsoft.AspNetCore.SignalR.Client
             {
                 ReleaseConnectionLock();
             }
+
+            // Stop the timeout timer.
+            timeoutTimer?.Dispose();
 
             // Dispose the connection
             await CloseAsync(connectionState.Connection);
@@ -959,79 +780,9 @@ namespace Microsoft.AspNetCore.SignalR.Client
             // There is no need to start a new task if there is no Closed event registered
             if (closed != null)
             {
+
                 // Fire-and-forget the closed event
                 _ = RunClosedEvent(closed, connectionState.CloseException);
-            }
-        }
-
-        public void ResetSendPing()
-        {
-            Volatile.Write(ref _nextActivationSendPing, (DateTime.UtcNow + KeepAliveInterval).Ticks);
-        }
-
-        public void ResetTimeout()
-        {
-            Volatile.Write(ref _nextActivationServerTimeout, (DateTime.UtcNow + ServerTimeout).Ticks);
-        }
-
-        private async Task TimerLoop(TimerAwaitable timer)
-        {
-            // Tell the server we intend to ping
-            // Old clients never ping, and shouldn't be timed out
-            // So ping to tell the server that we should be timed out if we stop
-            await SendHubMessage(PingMessage.Instance);
-
-            // initialize the timers
-            timer.Start();
-            ResetTimeout();
-            ResetSendPing();
-
-            using (timer)
-            {
-                // await returns True until `timer.Stop()` is called in the `finally` block of `ReceiveLoop`
-                while (await timer)
-                {
-                    if (DateTime.UtcNow.Ticks > Volatile.Read(ref _nextActivationServerTimeout))
-                    {
-                        OnServerTimeout();
-                    }
-
-                    if (DateTime.UtcNow.Ticks > Volatile.Read(ref _nextActivationSendPing))
-                    {
-                        await PingServer();
-                    }
-                }
-            }
-        }
-
-        private void OnServerTimeout()
-        {
-            _connectionState.CloseException = new TimeoutException(
-                $"Server timeout ({ServerTimeout.TotalMilliseconds:0.00}ms) elapsed without receiving a message from the server.");
-            _connectionState.Connection.Transport.Input.CancelPendingRead();
-        }
-
-        private async Task PingServer()
-        {
-            if (_disposed || !_connectionLock.Wait(0))
-            {
-                Log.UnableToAcquireConnectionLockForPing(_logger);
-                return;
-            }
-
-            Log.AcquiredConnectionLockForPing(_logger);
-
-            try
-            {
-                if (_disposed || _connectionState == null || _connectionState.Stopping)
-                {
-                    return;
-                }
-                await SendHubMessage(PingMessage.Instance);
-            }
-            finally
-            {
-                ReleaseConnectionLock();
             }
         }
 
@@ -1048,6 +799,48 @@ namespace Microsoft.AspNetCore.SignalR.Client
             catch (Exception ex)
             {
                 Log.ErrorDuringClosedEvent(_logger, ex);
+            }
+        }
+
+        private void ResetTimeoutTimer(Timer timeoutTimer)
+        {
+            if (timeoutTimer != null)
+            {
+                Log.ResettingKeepAliveTimer(_logger);
+                timeoutTimer.Change(ServerTimeout, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        private Timer StartTimeoutTimer(ConnectionState connectionState)
+        {
+            // Check if we need keep-alive
+            Timer timeoutTimer = null;
+
+            // We use '!== true' because it could be null, which we treat as false.
+            if (connectionState.Connection.Features.Get<IConnectionInherentKeepAliveFeature>()?.HasInherentKeepAlive != true)
+            {
+                Log.StartingServerTimeoutTimer(_logger, ServerTimeout);
+                timeoutTimer = new Timer(
+                    state => OnTimeout((ConnectionState)state),
+                    connectionState,
+                    dueTime: ServerTimeout,
+                    period: Timeout.InfiniteTimeSpan);
+            }
+            else
+            {
+                Log.NotUsingServerTimeout(_logger);
+            }
+
+            return timeoutTimer;
+        }
+
+        private void OnTimeout(ConnectionState connectionState)
+        {
+            if (!Debugger.IsAttached)
+            {
+                connectionState.CloseException = new TimeoutException(
+                    $"Server timeout ({ServerTimeout.TotalMilliseconds:0.00}ms) elapsed without receiving a message from the server.");
+                connectionState.Connection.Transport.Input.CancelPendingRead();
             }
         }
 
@@ -1189,8 +982,7 @@ namespace Microsoft.AspNetCore.SignalR.Client
             private TaskCompletionSource<object> _stopTcs;
             private readonly object _lock = new object();
             private readonly Dictionary<string, InvocationRequest> _pendingCalls = new Dictionary<string, InvocationRequest>(StringComparer.Ordinal);
-            private int _nextInvocationId;
-            private int _nextStreamId;
+            private int _nextId;
 
             public ConnectionContext Connection { get; }
             public Task ReceiveTask { get; set; }
@@ -1202,17 +994,13 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 set => _stopping = value;
             }
 
-            public bool Stopped => _stopTcs?.Task.Status == TaskStatus.RanToCompletion;
-
             public ConnectionState(ConnectionContext connection, HubConnection hubConnection)
             {
                 _hubConnection = hubConnection;
-                _hubConnection._logScope.ConnectionId = connection.ConnectionId;
                 Connection = connection;
             }
 
-            public string GetNextId() => Interlocked.Increment(ref _nextInvocationId).ToString(CultureInfo.InvariantCulture);
-            public string GetNextStreamId() => Interlocked.Increment(ref _nextStreamId).ToString(CultureInfo.InvariantCulture);
+            public string GetNextId() => Interlocked.Increment(ref _nextId).ToString(CultureInfo.InvariantCulture);
 
             public void AddInvocation(InvocationRequest irq)
             {
@@ -1304,25 +1092,11 @@ namespace Microsoft.AspNetCore.SignalR.Client
                 await ReceiveTask;
 
                 Log.Stopped(_hubConnection._logger);
-
-                _hubConnection._logScope.ConnectionId = null;
                 _stopTcs.TrySetResult(null);
             }
 
             Type IInvocationBinder.GetReturnType(string invocationId)
             {
-                if (!TryGetInvocation(invocationId, out var irq))
-                {
-                    Log.ReceivedUnexpectedResponse(_hubConnection._logger, invocationId);
-                    return null;
-                }
-                return irq.ResultType;
-            }
-
-            Type IInvocationBinder.GetStreamItemType(string invocationId)
-            {
-                // previously, streaming was only server->client, and used GetReturnType for StreamItems
-                // literally the same code as the above method
                 if (!TryGetInvocation(invocationId, out var irq))
                 {
                     Log.ReceivedUnexpectedResponse(_hubConnection._logger, invocationId);
