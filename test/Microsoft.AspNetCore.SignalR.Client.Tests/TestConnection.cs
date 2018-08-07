@@ -14,7 +14,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Internal;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 
 namespace Microsoft.AspNetCore.SignalR.Client.Tests
 {
@@ -25,6 +24,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
         private readonly TaskCompletionSource<object> _disposed = new TaskCompletionSource<object>();
 
         private int _disposeCount = 0;
+
         public Task Started => _started.Task;
         public Task Disposed => _disposed.Task;
 
@@ -56,7 +56,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
             Application.Input.OnWriterCompleted((ex, _) =>
             {
                 Application.Output.Complete();
-            },
+            }, 
             null);
         }
 
@@ -118,26 +118,9 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
             return Application.Output.WriteAsync(bytes).AsTask();
         }
 
-        public async Task<string> ReadSentTextMessageAsync(bool ignorePings = true)
+        public async Task<string> ReadSentTextMessageAsync()
         {
             // Read a single text message from the Application Input pipe
-
-            while (true)
-            {
-                var result = await ReadSentTextMessageAsyncInner();
-
-                var receivedMessageType = (int?)JObject.Parse(result)["type"];
-
-                if (ignorePings && receivedMessageType == HubProtocolConstants.PingMessageType)
-                {
-                    continue;
-                }
-                return result;
-            }
-        }
-
-        private async Task<string> ReadSentTextMessageAsyncInner()
-        {
             while (true)
             {
                 var result = await Application.Input.ReadAsync();
@@ -153,7 +136,7 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                     }
                     else if (result.IsCompleted)
                     {
-                        return null;
+                        throw new InvalidOperationException("Out of data!");
                     }
                 }
                 finally
@@ -161,28 +144,6 @@ namespace Microsoft.AspNetCore.SignalR.Client.Tests
                     Application.Input.AdvanceTo(consumed);
                 }
             }
-        }
-
-        public async Task<IList<string>> ReadAllSentMessagesAsync(bool ignorePings = true)
-        {
-            if (!Disposed.IsCompleted)
-            {
-                throw new InvalidOperationException("The connection must be stopped before this method can be used.");
-            }
-
-            var results = new List<string>();
-
-            while (true)
-            {
-                var message = await ReadSentTextMessageAsync(ignorePings);
-                if (message == null)
-                {
-                    break;
-                }
-                results.Add(message);
-            }
-
-            return results;
         }
 
         public void CompleteFromTransport(Exception ex = null)

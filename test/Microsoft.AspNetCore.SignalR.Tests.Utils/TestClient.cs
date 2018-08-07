@@ -14,12 +14,7 @@ using Microsoft.AspNetCore.SignalR.Protocol;
 
 namespace Microsoft.AspNetCore.SignalR.Tests
 {
-#if TESTUTILS
-    public
-#else
-    internal
-#endif
-    class TestClient : ITransferFormatFeature, IConnectionHeartbeatFeature, IDisposable
+    public class TestClient : ITransferFormatFeature, IConnectionHeartbeatFeature, IDisposable
     {
         private readonly object _heartbeatLock = new object();
         private List<(Action<object> handler, object state)> _heartbeatHandlers;
