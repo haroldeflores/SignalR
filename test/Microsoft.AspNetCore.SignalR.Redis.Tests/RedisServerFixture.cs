@@ -28,7 +28,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
             }
 
             var testLog = AssemblyTestLog.ForAssembly(typeof(RedisServerFixture<TStartup>).Assembly);
-            _logToken = testLog.StartTestLog(null, $"{nameof(RedisServerFixture<TStartup>)}_{typeof(TStartup).Name}", out _loggerFactory, "RedisServerFixture");
+            _logToken = testLog.StartTestLog(null, $"{nameof(RedisServerFixture<TStartup>)}_{typeof(TStartup).Name}", out _loggerFactory, LogLevel.Trace, "RedisServerFixture");
             _logger = _loggerFactory.CreateLogger<RedisServerFixture<TStartup>>();
 
             Docker.Default.Start(_logger);
@@ -41,7 +41,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis.Tests
         {
             try
             {
-                return new ServerFixture<TStartup>();
+                return new ServerFixture<TStartup>(_loggerFactory);
             }
             catch (Exception ex)
             {
