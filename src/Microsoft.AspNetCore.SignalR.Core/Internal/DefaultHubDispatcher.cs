@@ -81,18 +81,15 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             switch (hubMessage)
             {
                 case InvocationBindingFailureMessage bindingFailureMessage:
-                    return ProcessInvocationBindingFailure(connection, bindingFailureMessage);
-
-                case StreamBindingFailureMessage bindingFailureMessage:
-                    return ProcessStreamBindingFailure(connection, bindingFailureMessage);
+                    return ProcessBindingFailure(connection, bindingFailureMessage);
 
                 case InvocationMessage invocationMessage:
                     Log.ReceivedHubInvocation(_logger, invocationMessage);
-                    return ProcessInvocation(connection, invocationMessage, isStreamResponse: false);
+                    return ProcessInvocation(connection, invocationMessage, isStreamedInvocation: false);
 
                 case StreamInvocationMessage streamInvocationMessage:
                     Log.ReceivedStreamHubInvocation(_logger, streamInvocationMessage);
-                    return ProcessInvocation(connection, streamInvocationMessage, isStreamResponse: true);
+                    return ProcessInvocation(connection, streamInvocationMessage, isStreamedInvocation: true);
 
                 case CancelInvocationMessage cancelInvocationMessage:
                     // Check if there is an associated active stream and cancel it if it exists.
@@ -113,17 +110,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal
                     connection.StartClientTimeout();
                     break;
 
-                case StreamDataMessage streamItem:
-                    Log.ReceivedStreamItem(_logger, streamItem);
-                    return ProcessStreamItem(connection, streamItem);
-
-                case StreamCompleteMessage streamCompleteMessage:
-                    // closes channels, removes from Lookup dict
-                    // user's method can see the channel is complete and begin wrapping up
-                    Log.CompletingStream(_logger, streamCompleteMessage);
-                    connection.StreamTracker.Complete(streamCompleteMessage);
-                    break;
-
                 // Other kind of message we weren't expecting
                 default:
                     Log.UnsupportedMessageReceived(_logger, hubMessage.GetType().FullName);
@@ -133,38 +119,30 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             return Task.CompletedTask;
         }
 
-        private Task ProcessInvocationBindingFailure(HubConnectionContext connection, InvocationBindingFailureMessage bindingFailureMessage)
+        private Task ProcessBindingFailure(HubConnectionContext connection, InvocationBindingFailureMessage bindingFailureMessage)
         {
             Log.FailedInvokingHubMethod(_logger, bindingFailureMessage.Target, bindingFailureMessage.BindingFailure.SourceException);
-
-
             var errorMessage = ErrorMessageHelper.BuildErrorMessage($"Failed to invoke '{bindingFailureMessage.Target}' due to an error on the server.",
                 bindingFailureMessage.BindingFailure.SourceException, _enableDetailedErrors);
             return SendInvocationError(bindingFailureMessage.InvocationId, connection, errorMessage);
         }
 
-        private Task ProcessStreamBindingFailure(HubConnectionContext connection, StreamBindingFailureMessage bindingFailureMessage)
+        public override Type GetReturnType(string invocationId)
         {
-            var errorString = ErrorMessageHelper.BuildErrorMessage(
-                $"Failed to bind Stream Item arguments to proper type.",
-                bindingFailureMessage.BindingFailure.SourceException, _enableDetailedErrors);
-
-            var message = new StreamCompleteMessage(bindingFailureMessage.Id, errorString);
-            Log.ClosingStreamWithBindingError(_logger, message);
-            connection.StreamTracker.Complete(message);
-
-            return Task.CompletedTask;
+            return typeof(object);
         }
 
-        private Task ProcessStreamItem(HubConnectionContext connection, StreamDataMessage message)
+        public override IReadOnlyList<Type> GetParameterTypes(string methodName)
         {
-            Log.ReceivedStreamItem(_logger, message);
-            return connection.StreamTracker.ProcessItem(message);
-
+            if (!_methods.TryGetValue(methodName, out var descriptor))
+            {
+                throw new HubException("Method does not exist.");
+            }
+            return descriptor.ParameterTypes;
         }
 
         private Task ProcessInvocation(HubConnectionContext connection,
-            HubMethodInvocationMessage hubMethodInvocationMessage, bool isStreamResponse)
+            HubMethodInvocationMessage hubMethodInvocationMessage, bool isStreamedInvocation)
         {
             if (!_methods.TryGetValue(hubMethodInvocationMessage.Target, out var descriptor))
             {
@@ -175,17 +153,12 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             }
             else
             {
-                bool isStreamCall = descriptor.HasStreamingParameters;
-                if (isStreamResponse && isStreamCall)
-                {
-                    throw new NotSupportedException("Streaming responses for streaming uploads are not supported.");
-                }
-                return Invoke(descriptor, connection, hubMethodInvocationMessage, isStreamResponse, isStreamCall);
+                return Invoke(descriptor, connection, hubMethodInvocationMessage, isStreamedInvocation);
             }
         }
 
         private async Task Invoke(HubMethodDescriptor descriptor, HubConnectionContext connection,
-            HubMethodInvocationMessage hubMethodInvocationMessage, bool isStreamResponse, bool isStreamCall)
+            HubMethodInvocationMessage hubMethodInvocationMessage, bool isStreamedInvocation)
         {
             var methodExecutor = descriptor.MethodExecutor;
 
@@ -203,7 +176,7 @@ namespace Microsoft.AspNetCore.SignalR.Internal
                     return;
                 }
 
-                if (!await ValidateInvocationMode(descriptor, isStreamResponse, hubMethodInvocationMessage, connection))
+                if (!await ValidateInvocationMode(descriptor, isStreamedInvocation, hubMethodInvocationMessage, connection))
                 {
                     return;
                 }
@@ -211,73 +184,33 @@ namespace Microsoft.AspNetCore.SignalR.Internal
                 hubActivator = scope.ServiceProvider.GetRequiredService<IHubActivator<THub>>();
                 hub = hubActivator.Create();
 
-                if (isStreamCall)
-                {
-                    // swap out placeholders for channels
-                    var args = hubMethodInvocationMessage.Arguments;
-                    for (int i = 0; i < args.Length; i++)
-                    {
-                        var placeholder = args[i] as StreamPlaceholder;
-                        if (placeholder == null)
-                        {
-                            continue;
-                        }
-
-                        Log.StartingParameterStream(_logger, placeholder.StreamId);
-                        var itemType = methodExecutor.MethodParameters[i].ParameterType.GetGenericArguments()[0];
-                        args[i] = connection.StreamTracker.AddStream(placeholder.StreamId, itemType);
-                    }
-                }
-
                 try
                 {
                     InitializeHub(hub, connection);
-                    Task invocation = null;
 
-                    if (isStreamResponse)
+                    var result = await ExecuteHubMethod(methodExecutor, hub, hubMethodInvocationMessage.Arguments);
+
+                    if (isStreamedInvocation)
                     {
-                        var result = await ExecuteHubMethod(methodExecutor, hub, hubMethodInvocationMessage.Arguments);
-
                         if (!TryGetStreamingEnumerator(connection, hubMethodInvocationMessage.InvocationId, descriptor, result, out var enumerator, out var streamCts))
                         {
                             Log.InvalidReturnValueFromStreamingMethod(_logger, methodExecutor.MethodInfo.Name);
+
                             await SendInvocationError(hubMethodInvocationMessage.InvocationId, connection,
                                 $"The value returned by the streaming method '{methodExecutor.MethodInfo.Name}' is not a ChannelReader<>.");
                             return;
                         }
 
+                        disposeScope = false;
                         Log.StreamingResult(_logger, hubMethodInvocationMessage.InvocationId, methodExecutor);
+                        // Fire-and-forget stream invocations, otherwise they would block other hub invocations from being able to run
                         _ = StreamResultsAsync(hubMethodInvocationMessage.InvocationId, connection, enumerator, scope, hubActivator, hub, streamCts);
                     }
-
-                    else if (string.IsNullOrEmpty(hubMethodInvocationMessage.InvocationId))
+                    // Non-empty/null InvocationId ==> Blocking invocation that needs a response
+                    else if (!string.IsNullOrEmpty(hubMethodInvocationMessage.InvocationId))
                     {
-                        // Send Async, no response expected
-                        invocation = ExecuteHubMethod(methodExecutor, hub, hubMethodInvocationMessage.Arguments);
-                    }
-
-                    else
-                    {
-                        // Invoke Async, one reponse expected
-                        async Task ExecuteInvocation()
-                        {
-                            var result = await ExecuteHubMethod(methodExecutor, hub, hubMethodInvocationMessage.Arguments);
-                            Log.SendingResult(_logger, hubMethodInvocationMessage.InvocationId, methodExecutor);
-                            await connection.WriteAsync(CompletionMessage.WithResult(hubMethodInvocationMessage.InvocationId, result));
-                        }
-                        invocation = ExecuteInvocation();
-                    }
-
-                    if (isStreamCall || isStreamResponse)
-                    {
-                        // don't await streaming invocations
-                        // leave them running in the background, allowing dispatcher to process other messages between streaming items
-                        disposeScope = false;
-                    }
-                    else
-                    {
-                        // complete the non-streaming calls now
-                        await invocation;
+                        Log.SendingResult(_logger, hubMethodInvocationMessage.InvocationId, methodExecutor);
+                        await connection.WriteAsync(CompletionMessage.WithResult(hubMethodInvocationMessage.InvocationId, result));
                     }
                 }
                 catch (TargetInvocationException ex)
@@ -303,8 +236,7 @@ namespace Microsoft.AspNetCore.SignalR.Internal
             }
         }
 
-        private async Task StreamResultsAsync(string invocationId, HubConnectionContext connection, IAsyncEnumerator<object> enumerator, IServiceScope scope,
-            IHubActivator<THub> hubActivator, THub hub, CancellationTokenSource streamCts)
+        private async Task StreamResultsAsync(string invocationId, HubConnectionContext connection, IAsyncEnumerator<object> enumerator, IServiceScope scope, IHubActivator<THub> hubActivator, THub hub, CancellationTokenSource streamCts)
         {
             string error = null;
 
@@ -491,15 +423,6 @@ namespace Microsoft.AspNetCore.SignalR.Internal
 
                 Log.HubMethodBound(_logger, hubName, methodName);
             }
-        }
-
-        public override IReadOnlyList<Type> GetParameterTypes(string methodName)
-        {
-            if (!_methods.TryGetValue(methodName, out var descriptor))
-            {
-                throw new HubException("Method does not exist.");
-            }
-            return descriptor.ParameterTypes;
         }
     }
 }
