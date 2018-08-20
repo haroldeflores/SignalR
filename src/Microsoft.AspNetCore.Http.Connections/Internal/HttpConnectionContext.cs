@@ -88,8 +88,6 @@ namespace Microsoft.AspNetCore.Http.Connections.Internal
 
         public Task TransportTask { get; set; }
 
-        public Task PreviousPollTask { get; set; } = Task.CompletedTask;
-
         public Task ApplicationTask { get; set; }
 
         public DateTime LastSeenUtc { get; set; }
@@ -204,10 +202,6 @@ namespace Microsoft.AspNetCore.Http.Connections.Internal
             finally
             {
                 StateLock.Release();
-
-                Cancellation?.Dispose();
-
-                Cancellation = null;
             }
 
             await disposeTask;
@@ -220,65 +214,78 @@ namespace Microsoft.AspNetCore.Http.Connections.Internal
                 // Closing gracefully means we're only going to close the finished sides of the pipe
                 // If the application finishes, that means it's done with the transport pipe
                 // If the transport finishes, that means it's done with the application pipe
-                if (!closeGracefully)
+                if (closeGracefully)
                 {
-                    Application?.Output.CancelPendingFlush();
+                    // Wait for either to finish
+                    var result = await Task.WhenAny(applicationTask, transportTask);
 
-                    if (TransportType == HttpTransportType.WebSockets)
+                    // If the application is complete, complete the transport pipe (it's the pipe to the transport)
+                    if (result == applicationTask)
                     {
-                        // The websocket transport will close the application output automatically when reading is cancelled
-                        Cancellation?.Cancel();
+                        Transport?.Output.Complete(applicationTask.Exception?.InnerException);
+                        Transport?.Input.Complete();
+
+                        try
+                        {
+                            Log.WaitingForTransport(_logger, TransportType);
+
+                            // Transports are written by us and are well behaved, wait for them to drain
+                            await transportTask;
+                        }
+                        finally
+                        {
+                            Log.TransportComplete(_logger, TransportType);
+
+                            // Now complete the application
+                            Application?.Output.Complete();
+                            Application?.Input.Complete();
+                        }
                     }
                     else
                     {
-                        // The other transports don't close their own output, so we can do it here safely
-                        Application?.Output.Complete();
-                    }
-                }
-
-                // Wait for either to finish
-                var result = await Task.WhenAny(applicationTask, transportTask);
-
-                // If the application is complete, complete the transport pipe (it's the pipe to the transport)
-                if (result == applicationTask)
-                {
-                    Transport?.Output.Complete(applicationTask.Exception?.InnerException);
-                    Transport?.Input.Complete();
-
-                    try
-                    {
-                        Log.WaitingForTransport(_logger, TransportType);
-
-                        // Transports are written by us and are well behaved, wait for them to drain
-                        await transportTask;
-                    }
-                    finally
-                    {
-                        Log.TransportComplete(_logger, TransportType);
-
-                        // Now complete the application
-                        Application?.Output.Complete();
+                        // If the transport is complete, complete the application pipes
+                        Application?.Output.Complete(transportTask.Exception?.InnerException);
                         Application?.Input.Complete();
+
+                        try
+                        {
+                            // A poorly written application *could* in theory get stuck forever and it'll show up as a memory leak
+                            Log.WaitingForApplication(_logger);
+
+                            await applicationTask;
+                        }
+                        finally
+                        {
+                            Log.ApplicationComplete(_logger);
+
+                            Transport?.Output.Complete();
+                            Transport?.Input.Complete();
+                        }
                     }
                 }
                 else
                 {
-                    // If the transport is complete, complete the application pipes
+                    Log.ShuttingDownTransportAndApplication(_logger, TransportType);
+
+                    // Cancel any pending flushes from back pressure
+                    Application?.Output.CancelPendingFlush();
+
+                    // Shutdown both sides and wait for nothing
+                    Transport?.Output.Complete(applicationTask.Exception?.InnerException);
                     Application?.Output.Complete(transportTask.Exception?.InnerException);
-                    Application?.Input.Complete();
 
                     try
                     {
+                        Log.WaitingForTransportAndApplication(_logger, TransportType);
                         // A poorly written application *could* in theory get stuck forever and it'll show up as a memory leak
-                        Log.WaitingForApplication(_logger);
-
-                        await applicationTask;
+                        await Task.WhenAll(applicationTask, transportTask);
                     }
                     finally
                     {
-                        Log.ApplicationComplete(_logger);
+                        Log.TransportAndApplicationComplete(_logger, TransportType);
 
-                        Transport?.Output.Complete();
+                        // Close the reading side after both sides run
+                        Application?.Input.Complete();
                         Transport?.Input.Complete();
                     }
                 }

@@ -1,10 +1,7 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
-// This code uses a lot of `.then` instead of `await` and TSLint doesn't like it.
-// tslint:disable:no-floating-promises
-
-import { HttpTransportType, IHttpConnectionOptions, TransferFormat } from "@aspnet/signalr";
+import { HttpTransportType, IHttpConnectionOptions, LogLevel, TransferFormat } from "@aspnet/signalr";
 import { eachTransport, ECHOENDPOINT_URL } from "./Common";
 import { TestLogger } from "./TestLogger";
 
@@ -26,13 +23,15 @@ describe("connection", () => {
             ...commonOptions,
         });
 
-        connection.onreceive = async (data: any) => {
+        let received = "";
+        connection.onreceive = (data) => {
+            received += data;
             if (data === message) {
                 connection.stop();
             }
         };
 
-        connection.onclose = (error: any) => {
+        connection.onclose = (error) => {
             expect(error).toBeUndefined();
             done();
         };
@@ -51,51 +50,50 @@ describe("connection", () => {
                 const message = "Hello World!";
                 // the url should be resolved relative to the document.location.host
                 // and the leading '/' should be automatically added to the url
-                const connection = new HttpConnection(ECHOENDPOINT_URL, {
+                const connection = new HttpConnection("echo", {
                     ...commonOptions,
                     transport: transportType,
                 });
 
-                connection.onreceive = (data: any) => {
+                let received = "";
+                connection.onreceive = (data) => {
+                    received += data;
                     if (data === message) {
                         connection.stop();
                     }
                 };
 
-                connection.onclose = (error: any) => {
+                connection.onclose = (error) => {
                     expect(error).toBeUndefined();
                     done();
                 };
 
                 connection.start(TransferFormat.Text).then(() => {
                     connection.send(message);
-                }).catch((e: any) => {
+                }).catch((e) => {
                     fail(e);
                     done();
                 });
             });
 
             it("does not log content of messages sent or received by default", (done) => {
-                TestLogger.saveLogsAndReset();
                 const message = "Hello World!";
 
                 // DON'T use commonOptions because we want to specifically test the scenario where logMessageContent is not set.
-                const connection = new HttpConnection(ECHOENDPOINT_URL, {
+                const connection = new HttpConnection("echo", {
                     logger: TestLogger.instance,
                     transport: transportType,
                 });
 
-                connection.onreceive = (data: any) => {
+                connection.onreceive = (data) => {
                     if (data === message) {
                         connection.stop();
                     }
                 };
 
-                // @ts-ignore: We don't use the error parameter intentionally.
                 connection.onclose = (error) => {
                     // Search the logs for the message content
                     expect(TestLogger.instance.currentLog.messages.length).toBeGreaterThan(0);
-                    // @ts-ignore: We don't use the _ or __ parameters intentionally.
                     for (const [_, __, logMessage] of TestLogger.instance.currentLog.messages) {
                         expect(logMessage).not.toContain(message);
                     }
@@ -111,28 +109,25 @@ describe("connection", () => {
             });
 
             it("does log content of messages sent or received when enabled", (done) => {
-                TestLogger.saveLogsAndReset();
                 const message = "Hello World!";
 
                 // DON'T use commonOptions because we want to specifically test the scenario where logMessageContent is set to true (even if commonOptions changes).
-                const connection = new HttpConnection(ECHOENDPOINT_URL, {
+                const connection = new HttpConnection("echo", {
                     logMessageContent: true,
                     logger: TestLogger.instance,
                     transport: transportType,
                 });
 
-                connection.onreceive = (data: any) => {
+                connection.onreceive = (data) => {
                     if (data === message) {
                         connection.stop();
                     }
                 };
 
-                // @ts-ignore: We don't use the error parameter intentionally.
                 connection.onclose = (error) => {
                     // Search the logs for the message content
                     let matches = 0;
                     expect(TestLogger.instance.currentLog.messages.length).toBeGreaterThan(0);
-                    // @ts-ignore: We don't use the _ or __ parameters intentionally.
                     for (const [_, __, logMessage] of TestLogger.instance.currentLog.messages) {
                         if (logMessage.indexOf(message) !== -1) {
                             matches += 1;
@@ -146,7 +141,7 @@ describe("connection", () => {
 
                 connection.start(TransferFormat.Text).then(() => {
                     connection.send(message);
-                }).catch((e: any) => {
+                }).catch((e) => {
                     fail(e);
                     done();
                 });

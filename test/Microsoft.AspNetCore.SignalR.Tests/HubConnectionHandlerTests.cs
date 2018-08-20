@@ -4,7 +4,6 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
@@ -17,7 +16,6 @@ using Microsoft.AspNetCore.Http.Connections.Features;
 using Microsoft.AspNetCore.SignalR.Internal;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Newtonsoft.Json;
@@ -72,29 +70,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         }
 
         [Fact]
-        public async Task OnDisconnectedAsyncTriggersWhenAbortedTokenCallbackThrows()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<ErrorInAbortedTokenHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
-
-                // kill the connection
-                client.Dispose();
-
-                await connectionHandlerTask.OrTimeout();
-
-                var firedOnConnected = (bool)client.Connection.Items[nameof(ErrorInAbortedTokenHub.OnConnectedAsync)];
-                var firedOnDisconnected = (bool)client.Connection.Items[nameof(ErrorInAbortedTokenHub.OnDisconnectedAsync)];
-
-                Assert.True(firedOnConnected);
-                Assert.True(firedOnDisconnected);
-            }
-        }
-
-        [Fact]
         public async Task AbortFromHubMethodForcesClientDisconnect()
         {
             var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
@@ -104,11 +79,9 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             {
                 var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
 
-                await client.SendInvocationAsync(nameof(AbortHub.Kill)).OrTimeout();
+                await client.InvokeAsync(nameof(AbortHub.Kill));
 
                 await connectionHandlerTask.OrTimeout();
-
-                Assert.Null(client.TryRead());
             }
         }
 
@@ -379,32 +352,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         }
 
         [Fact]
-        public async Task ConnectionClosesOnServerWithPartialHandshakeMessageAndCompletedPipe()
-        {
-            var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT));
-
-            using (var client = new TestClient())
-            {
-                // partial handshake
-                var payload = Encoding.UTF8.GetBytes("{\"protocol\": \"json\",\"ver");
-                await client.Connection.Application.Output.WriteAsync(payload).OrTimeout();
-
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler, sendHandshakeRequestMessage: false, expectedHandshakeResponseMessage: false);
-                // Complete the pipe to 'close' the connection
-                client.Connection.Application.Output.Complete();
-
-                // This will never complete as the pipe was completed and nothing can be written to it
-                var handshakeReadTask =  client.ReadAsync(true);
-
-                // Check that the connection was closed on the server
-                await connectionHandlerTask.OrTimeout();
-                Assert.False(handshakeReadTask.IsCompleted);
-
-                client.Dispose();
-            }
-        }
-
-        [Fact]
         public async Task LifetimeManagerOnDisconnectedAsyncCalledIfLifetimeManagerOnConnectedAsyncThrows()
         {
             var mockLifetimeManager = new Mock<HubLifetimeManager<Hub>>();
@@ -562,30 +509,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 {
                     Assert.Equal($"An unexpected error occurred invoking '{methodName}' on the server.", message.Error);
                 }
-
-                // kill the connection
-                client.Dispose();
-
-                await connectionHandlerTask.OrTimeout();
-            }
-        }
-
-        [Fact]
-        public async Task DetailedExceptionEvenWhenNotExplicitlySet()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-
-            var methodName = nameof(MethodHub.ThrowHubException);
-
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
-
-                var message = await client.InvokeAsync(methodName).OrTimeout();
-
-                Assert.Equal($"An unexpected error occurred invoking '{methodName}' on the server. HubException: This is a hub exception", message.Error);
 
                 // kill the connection
                 client.Dispose();
@@ -800,7 +723,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 var result = await client.InvokeAsync(nameof(MethodHub.OnDisconnectedAsync)).OrTimeout();
 
-                Assert.Equal("Failed to invoke 'OnDisconnectedAsync' due to an error on the server. HubException: Method does not exist.", result.Error);
+                Assert.Equal("Unknown hub method 'OnDisconnectedAsync'", result.Error);
 
                 // kill the connection
                 client.Dispose();
@@ -838,7 +761,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 var result = await client.InvokeAsync(nameof(MethodHub.StaticMethod)).OrTimeout();
 
-                Assert.Equal("Failed to invoke 'StaticMethod' due to an error on the server. HubException: Method does not exist.", result.Error);
+                Assert.Equal("Unknown hub method 'StaticMethod'", result.Error);
 
                 // kill the connection
                 client.Dispose();
@@ -859,16 +782,16 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
 
                 var result = await client.InvokeAsync(nameof(MethodHub.ToString)).OrTimeout();
-                Assert.Equal("Failed to invoke 'ToString' due to an error on the server. HubException: Method does not exist.", result.Error);
+                Assert.Equal("Unknown hub method 'ToString'", result.Error);
 
                 result = await client.InvokeAsync(nameof(MethodHub.GetHashCode)).OrTimeout();
-                Assert.Equal("Failed to invoke 'GetHashCode' due to an error on the server. HubException: Method does not exist.", result.Error);
+                Assert.Equal("Unknown hub method 'GetHashCode'", result.Error);
 
                 result = await client.InvokeAsync(nameof(MethodHub.Equals)).OrTimeout();
-                Assert.Equal("Failed to invoke 'Equals' due to an error on the server. HubException: Method does not exist.", result.Error);
+                Assert.Equal("Unknown hub method 'Equals'", result.Error);
 
                 result = await client.InvokeAsync(nameof(MethodHub.ReferenceEquals)).OrTimeout();
-                Assert.Equal("Failed to invoke 'ReferenceEquals' due to an error on the server. HubException: Method does not exist.", result.Error);
+                Assert.Equal("Unknown hub method 'ReferenceEquals'", result.Error);
 
                 // kill the connection
                 client.Dispose();
@@ -890,7 +813,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 var result = await client.InvokeAsync(nameof(MethodHub.Dispose)).OrTimeout();
 
-                Assert.Equal("Failed to invoke 'Dispose' due to an error on the server. HubException: Method does not exist.", result.Error);
+                Assert.Equal("Unknown hub method 'Dispose'", result.Error);
 
                 // kill the connection
                 client.Dispose();
@@ -1490,7 +1413,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
             var connectionHandler = serviceProvider.GetService<HubConnectionHandler<StreamingHub>>();
             var invocationBinder = new Mock<IInvocationBinder>();
-            invocationBinder.Setup(b => b.GetStreamItemType(It.IsAny<string>())).Returns(typeof(string));
+            invocationBinder.Setup(b => b.GetReturnType(It.IsAny<string>())).Returns(typeof(string));
 
             using (var client = new TestClient(protocol: protocol, invocationBinder: invocationBinder.Object))
             {
@@ -2074,78 +1997,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         }
 
         [Fact]
-        public async Task ConnectionNotTimedOutIfClientNeverPings()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-                services.Configure<HubOptions>(options =>
-                   options.ClientTimeoutInterval = TimeSpan.FromMilliseconds(100)));
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient(new JsonHubProtocol()))
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
-                await client.Connected.OrTimeout();
-                // This is a fake client -- it doesn't auto-ping to signal
-
-                // We go over the 100 ms timeout interval...
-                await Task.Delay(120);
-                client.TickHeartbeat();
-
-                // but client should still be open, since it never pinged to activate the timeout checking
-                Assert.False(connectionHandlerTask.IsCompleted);
-            }
-        }
-
-        [Fact]
-        public async Task ConnectionTimesOutIfInitialPingAndThenNoMessages()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-                services.Configure<HubOptions>(options =>
-                    options.ClientTimeoutInterval = TimeSpan.FromMilliseconds(100)));
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient(new JsonHubProtocol()))
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
-                await client.Connected.OrTimeout();
-                await client.SendHubMessageAsync(PingMessage.Instance);
-
-                await Task.Delay(300);
-                client.TickHeartbeat();
-
-                await Task.Delay(300);
-                client.TickHeartbeat();
-
-                await connectionHandlerTask.OrTimeout();
-            }
-        }
-
-        [Fact]
-        public async Task ReceivingMessagesPreventsConnectionTimeoutFromOccuring()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-                services.Configure<HubOptions>(options =>
-                     options.ClientTimeoutInterval = TimeSpan.FromMilliseconds(300)));
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient(new JsonHubProtocol()))
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler);
-                await client.Connected.OrTimeout();
-                await client.SendHubMessageAsync(PingMessage.Instance);
-
-                for (int i = 0; i < 10; i++)
-                {
-                    await Task.Delay(100);
-                    client.TickHeartbeat();
-                    await client.SendHubMessageAsync(PingMessage.Instance);
-                }
-
-                Assert.False(connectionHandlerTask.IsCompleted);
-            }
-        }
-
-        [Fact]
         public async Task EndingConnectionSendsCloseMessageWithNoError()
         {
             var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
@@ -2362,244 +2213,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             }
         }
 
-        [Fact]
-        public async Task UploadStringsToConcat()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.StreamingConcat), new StreamPlaceholder("id"));
-
-                foreach (var letter in new[] { "B", "E", "A", "N", "E", "D" })
-                {
-                    await client.SendHubMessageAsync(new StreamDataMessage("id", letter)).OrTimeout();
-                }
-
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id")).OrTimeout();
-                var result = (CompletionMessage)await client.ReadAsync().OrTimeout();
-
-                Assert.Equal("BEANED", result.Result);
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamedObjects()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.UploadArray), new StreamPlaceholder("id"));
-
-                var objects = new[] { new SampleObject("solo", 322), new SampleObject("ggez", 3145) };
-                foreach (var thing in objects)
-                {
-                    await client.SendHubMessageAsync(new StreamDataMessage("id", thing)).OrTimeout();
-                }
-
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id")).OrTimeout();
-                var response = (CompletionMessage)await client.ReadAsync().OrTimeout();
-                var result = ((JArray)response.Result).ToArray<object>();
-
-                Assert.Equal(objects[0].Foo, ((JContainer)result[0])["foo"]);
-                Assert.Equal(objects[0].Bar, ((JContainer)result[0])["bar"]);
-                Assert.Equal(objects[1].Foo, ((JContainer)result[1])["foo"]);
-                Assert.Equal(objects[1].Bar, ((JContainer)result[1])["bar"]);
-            }
-        }
-
-        [Fact]
-        public async Task UploadManyStreams()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                var ids = new[] { "0", "1", "2" };
-
-                foreach (string id in ids)
-                {
-                    await client.BeginUploadStreamAsync("invocation_"+id, nameof(MethodHub.StreamingConcat), new StreamPlaceholder(id));
-                }
-
-                var words = new[] { "zygapophyses", "qwerty", "abcd" };
-                var pos = new[] { 0, 0, 0 };
-                var order = new[] { 2, 2, 0, 2, 1, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1 };
-
-                foreach (var spot in order)
-                {
-                    await client.SendHubMessageAsync(new StreamDataMessage(spot.ToString(), words[spot][pos[spot]])).OrTimeout();
-                    pos[spot] += 1;
-                }
-
-                foreach (string id in new[] { "0", "2", "1" })
-                {
-                    await client.SendHubMessageAsync(new StreamCompleteMessage(id)).OrTimeout();
-                    var response = await client.ReadAsync().OrTimeout();
-                    Debug.Write(response);
-                    Assert.Equal(words[int.Parse(id)], ((CompletionMessage)response).Result);
-                }
-            }
-        }
-
-        [Fact]
-        public async Task ConnectionAbortedIfSendFailsWithProtocolError()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-            {
-                services.AddSignalR(options => options.EnableDetailedErrors = true);
-            });
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-
-                await client.SendInvocationAsync(nameof(MethodHub.ProtocolError)).OrTimeout();
-
-                await client.Connected.OrTimeout();
-                await connectionHandlerTask.OrTimeout();
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamItemInvalidTypeAutoCasts()
-        {
-            // NOTE -- json.net is flexible here, and casts for us
-
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.StreamingConcat), new StreamPlaceholder("id")).OrTimeout();
-
-                // send integers that are then cast to strings
-                await client.SendHubMessageAsync(new StreamDataMessage("id", 5)).OrTimeout();
-                await client.SendHubMessageAsync(new StreamDataMessage("id", 10)).OrTimeout();
-
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id")).OrTimeout();
-                var response = (CompletionMessage)await client.ReadAsync().OrTimeout();
-                
-                Assert.Equal("510", response.Result);
-            }
-        }
-        
-        [Fact]
-        public async Task ServerReportsProtocolMinorVersion()
-        {
-            var testProtocol = new Mock<IHubProtocol>();
-            testProtocol.Setup(m => m.Name).Returns("CustomProtocol");
-            testProtocol.Setup(m => m.MinorVersion).Returns(112);
-            testProtocol.Setup(m => m.IsVersionSupported(It.IsAny<int>())).Returns(true);
-            testProtocol.Setup(m => m.TransferFormat).Returns(TransferFormat.Binary);
-            
-            var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT),
-                (services) => services.AddSingleton<IHubProtocol>(testProtocol.Object));
-
-            using (var client = new TestClient(protocol: testProtocol.Object))
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-
-                Assert.NotNull(client.HandshakeResponseMessage);
-                Assert.Equal(112, client.HandshakeResponseMessage.MinorVersion);
-
-                client.Dispose();
-                await connectionHandlerTask.OrTimeout();
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamItemInvalidType()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocationId", nameof(MethodHub.TestTypeCastingErrors), new StreamPlaceholder("channelId")).OrTimeout();
-
-                // client is running wild, sending strings not ints. 
-                // this error should be propogated to the user's HubMethod code
-                await client.SendHubMessageAsync(new StreamItemMessage("channelId", "not a number")).OrTimeout();
-                var response = await client.ReadAsync().OrTimeout();
-
-                Assert.Equal(typeof(CompletionMessage), response.GetType());
-                Assert.Equal("error identified and caught", (string)((CompletionMessage)response).Result);
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamItemInvalidId()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-            {
-                services.AddSignalR(options => options.EnableDetailedErrors = true);
-            });
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.SendHubMessageAsync(new StreamItemMessage("fake_id", "not a number")).OrTimeout();
-
-                // Client is breaking protocol by sending an invalid id, and should be closed.
-                var message = client.TryRead();
-                Assert.IsType<CloseMessage>(message);
-                Assert.Equal("Connection closed with an error. KeyNotFoundException: No stream with id 'fake_id' could be found.", ((CloseMessage)message).Error);
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamCompleteInvalidId()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-            {
-                services.AddSignalR(options => options.EnableDetailedErrors = true);
-            });
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.SendHubMessageAsync(new StreamCompleteMessage("fake_id")).OrTimeout();
-
-                // Client is breaking protocol by sending an invalid id, and should be closed.
-                var message = client.TryRead();
-                Assert.IsType<CloseMessage>(message);
-                Assert.Equal("Connection closed with an error. KeyNotFoundException: No stream with id 'fake_id' could be found.", ((CloseMessage)message).Error);
-            }
-        }
-
-        public static string CustomErrorMessage = "custom error for testing ::::)";
-
-        [Fact]
-        public async Task UploadStreamCompleteWithError()
-        {
-
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.TestCustomErrorPassing), new StreamPlaceholder("id")).OrTimeout();
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id", CustomErrorMessage)).OrTimeout();
-
-                var response = (CompletionMessage)await client.ReadAsync().OrTimeout();
-                Assert.True((bool)response.Result);
-            }
-        }
-
         private class CustomHubActivator<THub> : IHubActivator<THub> where THub : Hub
         {
             public int ReleaseCount;
@@ -2644,17 +2257,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             }
 
             public string GetUserId(HubConnectionContext connection) => _getUserId(connection);
-        }
-
-        private class SampleObject
-        {
-            public SampleObject(string foo, int bar)
-            {
-                Bar = bar;
-                Foo = foo;
-            }
-            public int Bar { get; }
-            public string Foo { get; }
         }
     }
 }

@@ -11,7 +11,6 @@ export class NullLogger implements ILogger {
     private constructor() {}
 
     /** @inheritDoc */
-    // tslint:disable-next-line
-    public log(_logLevel: LogLevel, _message: string): void {
+    public log(logLevel: LogLevel, message: string): void {
     }
 }
