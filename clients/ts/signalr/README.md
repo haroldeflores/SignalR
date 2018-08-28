@@ -8,7 +8,7 @@ npm install @aspnet/signalr
 
 ## Usage
 
-See the [SignalR Documentation](https://docs.microsoft.com/en-us/aspnet/core/signalr) at docs.microsoft.com for documentation on the latest release. [API Reference Documentation](https://docs.microsoft.com/javascript/api/%40aspnet/signalr/?view=signalr-js-latest) is also available on docs.microsoft.com.
+See the [SignalR Documentation](https://docs.microsoft.com/en-us/aspnet/core/signalr) at docs.microsoft.com for documentation on the latest release.
 
 ### Browser
 
@@ -20,6 +20,7 @@ The following polyfills are required to use the client in Node.js applications:
 - `XmlHttpRequest` - always
 - `WebSockets` - to use the WebSockets transport
 - `EventSource` - to use the ServerSentEvents transport
+- `btoa/atob` - to use binary protocols (e.g. MessagePack) over text transports (ServerSentEvents)
 
 ### Example (Browser)
 

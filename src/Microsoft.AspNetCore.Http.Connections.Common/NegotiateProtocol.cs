@@ -18,8 +18,6 @@ namespace Microsoft.AspNetCore.Http.Connections
         private const string AvailableTransportsPropertyName = "availableTransports";
         private const string TransportPropertyName = "transport";
         private const string TransferFormatsPropertyName = "transferFormats";
-        // Used to detect ASP.NET SignalR Server connection attempt
-        private const string ProtocolVersionPropertyName = "ProtocolVersion";
 
         public static void WriteResponse(NegotiationResponse response, IBufferWriter<byte> output)
         {
@@ -51,27 +49,21 @@ namespace Microsoft.AspNetCore.Http.Connections
                     jsonWriter.WritePropertyName(AvailableTransportsPropertyName);
                     jsonWriter.WriteStartArray();
 
-                    if (response.AvailableTransports != null)
+                    foreach (var availableTransport in response.AvailableTransports)
                     {
-                        foreach (var availableTransport in response.AvailableTransports)
+                        jsonWriter.WriteStartObject();
+                        jsonWriter.WritePropertyName(TransportPropertyName);
+                        jsonWriter.WriteValue(availableTransport.Transport);
+                        jsonWriter.WritePropertyName(TransferFormatsPropertyName);
+                        jsonWriter.WriteStartArray();
+
+                        foreach (var transferFormat in availableTransport.TransferFormats)
                         {
-                            jsonWriter.WriteStartObject();
-                            jsonWriter.WritePropertyName(TransportPropertyName);
-                            jsonWriter.WriteValue(availableTransport.Transport);
-                            jsonWriter.WritePropertyName(TransferFormatsPropertyName);
-                            jsonWriter.WriteStartArray();
-
-                            if (availableTransport.TransferFormats != null)
-                            {
-                                foreach (var transferFormat in availableTransport.TransferFormats)
-                                {
-                                    jsonWriter.WriteValue(transferFormat);
-                                }
-                            }
-
-                            jsonWriter.WriteEndArray();
-                            jsonWriter.WriteEndObject();
+                            jsonWriter.WriteValue(transferFormat);
                         }
+
+                        jsonWriter.WriteEndArray();
+                        jsonWriter.WriteEndObject();
                     }
 
                     jsonWriter.WriteEndArray();
@@ -136,8 +128,6 @@ namespace Microsoft.AspNetCore.Http.Connections
                                             }
                                         }
                                         break;
-                                    case ProtocolVersionPropertyName:
-                                        throw new InvalidOperationException("Detected a connection attempt to an ASP.NET SignalR Server. This client only supports connecting to an ASP.NET Core SignalR Server. See https://aka.ms/signalr-core-differences for details.");
                                     default:
                                         reader.Skip();
                                         break;
