@@ -221,17 +221,8 @@ namespace Microsoft.AspNetCore.Http.Connections.Client.Internal
             {
                 Log.SendingDeleteRequest(_logger, url);
                 var response = await _httpClient.DeleteAsync(url);
-
-                if (response.StatusCode == HttpStatusCode.NotFound)
-                {
-                    Log.ConnectionAlreadyClosedSendingDeleteRequest(_logger, url);
-                }
-                else
-                {
-                    // Check for non-404 errors
-                    response.EnsureSuccessStatusCode();
-                    Log.DeleteRequestAccepted(_logger, url);
-                }
+                response.EnsureSuccessStatusCode();
+                Log.DeleteRequestAccepted(_logger, url);
             }
             catch (Exception ex)
             {

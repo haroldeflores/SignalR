@@ -3,29 +3,19 @@
 
 import { ILogger, LogLevel } from "./ILogger";
 import { ITransport, TransferFormat } from "./ITransport";
-import { WebSocketConstructor } from "./Polyfills";
 import { Arg, getDataDetail } from "./Utils";
 
 /** @private */
 export class WebSocketTransport implements ITransport {
     private readonly logger: ILogger;
-    private readonly accessTokenFactory: (() => string | Promise<string>) | undefined;
+    private readonly accessTokenFactory: () => string | Promise<string>;
     private readonly logMessageContent: boolean;
-    private readonly webSocketConstructor: WebSocketConstructor;
-    private webSocket?: WebSocket;
+    private webSocket: WebSocket;
 
-    public onreceive: ((data: string | ArrayBuffer) => void) | null;
-    public onclose: ((error?: Error) => void) | null;
-
-    constructor(accessTokenFactory: (() => string | Promise<string>) | undefined, logger: ILogger,
-                logMessageContent: boolean, webSocketConstructor: WebSocketConstructor) {
+    constructor(accessTokenFactory: () => string | Promise<string>, logger: ILogger, logMessageContent: boolean) {
         this.logger = logger;
-        this.accessTokenFactory = accessTokenFactory;
+        this.accessTokenFactory = accessTokenFactory || (() => null);
         this.logMessageContent = logMessageContent;
-        this.webSocketConstructor = webSocketConstructor;
-
-        this.onreceive = null;
-        this.onclose = null;
     }
 
     public async connect(url: string, transferFormat: TransferFormat): Promise<void> {
@@ -33,18 +23,20 @@ export class WebSocketTransport implements ITransport {
         Arg.isRequired(transferFormat, "transferFormat");
         Arg.isIn(transferFormat, TransferFormat, "transferFormat");
 
+        if (typeof (WebSocket) === "undefined") {
+            throw new Error("'WebSocket' is not supported in your environment.");
+        }
+
         this.logger.log(LogLevel.Trace, "(WebSockets transport) Connecting");
 
-        if (this.accessTokenFactory) {
-            const token = await this.accessTokenFactory();
-            if (token) {
-                url += (url.indexOf("?") < 0 ? "?" : "&") + `access_token=${encodeURIComponent(token)}`;
-            }
+        const token = await this.accessTokenFactory();
+        if (token) {
+            url += (url.indexOf("?") < 0 ? "?" : "&") + `access_token=${encodeURIComponent(token)}`;
         }
 
         return new Promise<void>((resolve, reject) => {
             url = url.replace(/^http/, "ws");
-            const webSocket = new this.webSocketConstructor(url);
+            const webSocket = new WebSocket(url);
             if (transferFormat === TransferFormat.Binary) {
                 webSocket.binaryType = "arraybuffer";
             }
@@ -56,9 +48,8 @@ export class WebSocketTransport implements ITransport {
                 resolve();
             };
 
-            webSocket.onerror = (event: Event) => {
-                const error = (event instanceof ErrorEvent) ? event.error : null;
-                reject(error);
+            webSocket.onerror = (event: ErrorEvent) => {
+                reject(event.error);
             };
 
             webSocket.onmessage = (message: MessageEvent) => {
@@ -68,12 +59,22 @@ export class WebSocketTransport implements ITransport {
                 }
             };
 
-            webSocket.onclose = (event: CloseEvent) => this.close(event);
+            webSocket.onclose = (event: CloseEvent) => {
+                // webSocket will be null if the transport did not start successfully
+                this.logger.log(LogLevel.Trace, "(WebSockets transport) socket closed.");
+                if (this.onclose) {
+                    if (event.wasClean === false || event.code !== 1000) {
+                        this.onclose(new Error(`Websocket closed with status code: ${event.code} (${event.reason})`));
+                    } else {
+                        this.onclose();
+                    }
+                }
+            };
         });
     }
 
     public send(data: any): Promise<void> {
-        if (this.webSocket && this.webSocket.readyState === this.webSocketConstructor.OPEN) {
+        if (this.webSocket && this.webSocket.readyState === WebSocket.OPEN) {
             this.logger.log(LogLevel.Trace, `(WebSockets transport) sending data. ${getDataDetail(data, this.logMessageContent)}.`);
             this.webSocket.send(data);
             return Promise.resolve();
@@ -84,30 +85,12 @@ export class WebSocketTransport implements ITransport {
 
     public stop(): Promise<void> {
         if (this.webSocket) {
-            // Clear websocket handlers because we are considering the socket closed now
-            this.webSocket.onclose = () => {};
-            this.webSocket.onmessage = () => {};
-            this.webSocket.onerror = () => {};
             this.webSocket.close();
-            this.webSocket = undefined;
-
-            // Manually invoke onclose callback inline so we know the HttpConnection was closed properly before returning
-            // This also solves an issue where websocket.onclose could take 18+ seconds to trigger during network disconnects
-            this.close(undefined);
+            this.webSocket = null;
         }
-
         return Promise.resolve();
     }
 
-    private close(event?: CloseEvent): void {
-        // webSocket will be null if the transport did not start successfully
-        this.logger.log(LogLevel.Trace, "(WebSockets transport) socket closed.");
-        if (this.onclose) {
-            if (event && (event.wasClean === false || event.code !== 1000)) {
-                this.onclose(new Error(`Websocket closed with status code: ${event.code} (${event.reason})`));
-            } else {
-                this.onclose();
-            }
-        }
-    }
+    public onreceive: (data: string | ArrayBuffer) => void;
+    public onclose: (error?: Error) => void;
 }

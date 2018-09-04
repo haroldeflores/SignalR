@@ -7,10 +7,10 @@ export const VERSION: string = "0.0.0-DEV_BUILD";
 
 // Everything that users need to access must be exported here. Including interfaces.
 export { AbortSignal } from "./AbortController";
-export { AbortError, HttpError, TimeoutError } from "./Errors";
+export { HttpError, TimeoutError } from "./Errors";
 export { DefaultHttpClient, HttpClient, HttpRequest, HttpResponse } from "./HttpClient";
 export { IHttpConnectionOptions } from "./IHttpConnectionOptions";
-export { HubConnection, HubConnectionState } from "./HubConnection";
+export { HubConnection } from "./HubConnection";
 export { HubConnectionBuilder } from "./HubConnectionBuilder";
 export { MessageType, MessageHeaders, HubMessage, HubMessageBase, HubInvocationMessage, InvocationMessage, StreamInvocationMessage, StreamItemMessage, CompletionMessage, PingMessage, CloseMessage, CancelInvocationMessage, IHubProtocol } from "./IHubProtocol";
 export { ILogger, LogLevel } from "./ILogger";
