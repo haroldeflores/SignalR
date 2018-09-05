@@ -166,6 +166,9 @@ namespace Microsoft.AspNetCore.Http.Connections.Internal
 
                 Log.EstablishedConnection(_logger);
 
+                // Allow the reads to be cancelled
+                connection.Cancellation = new CancellationTokenSource();
+
                 var ws = new WebSocketsTransport(options.WebSockets, connection.Application, connection, _loggerFactory);
 
                 await DoPersistentConnection(connectionDelegate, ws, context, connection);
@@ -215,7 +218,7 @@ namespace Microsoft.AspNetCore.Http.Connections.Internal
                         // Cancel the previous request
                         connection.Cancellation?.Cancel();
 
-                        // Wait for the previous request to drain
+                        // Always wait for the previous request to drain
                         await connection.PreviousPollTask;
 
                         connection.PreviousPollTask = currentRequestTcs.Task;
@@ -293,6 +296,13 @@ namespace Microsoft.AspNetCore.Http.Connections.Internal
                             // Don't poll again if we've removed the connection completely
                             pollAgain = false;
                         }
+                    }
+                    else if (resultTask.IsFaulted)
+                    {
+                        // transport task was faulted, we should remove the connection
+                        await _manager.DisposeAndRemoveAsync(connection, closeGracefully: false);
+
+                        pollAgain = false;
                     }
                     else if (context.Response.StatusCode == StatusCodes.Status204NoContent)
                     {
@@ -497,6 +507,15 @@ namespace Microsoft.AspNetCore.Http.Connections.Internal
                         Log.ConnectionDisposed(_logger, connection.ConnectionId);
 
                         context.Response.StatusCode = StatusCodes.Status404NotFound;
+                        context.Response.ContentType = "text/plain";
+                        return;
+                    }
+                    catch (IOException ex)
+                    {
+                        // Can occur when the HTTP request is canceled by the client
+                        Log.FailedToReadHttpRequestBody(_logger, connection.ConnectionId, ex);
+
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
                         context.Response.ContentType = "text/plain";
                         return;
                     }

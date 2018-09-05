@@ -24,19 +24,19 @@ export class Arg {
 
 /** @private */
 export function getDataDetail(data: any, includeContent: boolean): string {
-    let length: string = null;
+    let detail = "";
     if (data instanceof ArrayBuffer) {
-        length = `Binary data of length ${data.byteLength}`;
+        detail = `Binary data of length ${data.byteLength}`;
         if (includeContent) {
-            length += `. Content: '${formatArrayBuffer(data)}'`;
+            detail += `. Content: '${formatArrayBuffer(data)}'`;
         }
     } else if (typeof data === "string") {
-        length = `String data of length ${data.length}`;
+        detail = `String data of length ${data.length}`;
         if (includeContent) {
-            length += `. Content: '${data}'.`;
+            detail += `. Content: '${data}'.`;
         }
     }
-    return length;
+    return detail;
 }
 
 /** @private */
@@ -55,13 +55,15 @@ export function formatArrayBuffer(data: ArrayBuffer): string {
 }
 
 /** @private */
-export async function sendMessage(logger: ILogger, transportName: string, httpClient: HttpClient, url: string, accessTokenFactory: () => string | Promise<string>, content: string | ArrayBuffer, logMessageContent: boolean): Promise<void> {
+export async function sendMessage(logger: ILogger, transportName: string, httpClient: HttpClient, url: string, accessTokenFactory: (() => string | Promise<string>) | undefined, content: string | ArrayBuffer, logMessageContent: boolean): Promise<void> {
     let headers;
-    const token = await accessTokenFactory();
-    if (token) {
-        headers = {
-            ["Authorization"]: `Bearer ${token}`,
-        };
+    if (accessTokenFactory) {
+        const token = await accessTokenFactory();
+        if (token) {
+            headers = {
+                ["Authorization"]: `Bearer ${token}`,
+            };
+        }
     }
 
     logger.log(LogLevel.Trace, `(${transportName} transport) sending data. ${getDataDetail(content, logMessageContent)}.`);
@@ -164,17 +166,17 @@ export class ConsoleLogger implements ILogger {
             switch (logLevel) {
                 case LogLevel.Critical:
                 case LogLevel.Error:
-                    console.error(`${LogLevel[logLevel]}: ${message}`);
+                    console.error(`[${new Date().toISOString()}] ${LogLevel[logLevel]}: ${message}`);
                     break;
                 case LogLevel.Warning:
-                    console.warn(`${LogLevel[logLevel]}: ${message}`);
+                    console.warn(`[${new Date().toISOString()}] ${LogLevel[logLevel]}: ${message}`);
                     break;
                 case LogLevel.Information:
-                    console.info(`${LogLevel[logLevel]}: ${message}`);
+                    console.info(`[${new Date().toISOString()}] ${LogLevel[logLevel]}: ${message}`);
                     break;
                 default:
                     // console.debug only goes to attached debuggers in Node, so we use console.log for Trace and Debug
-                    console.log(`${LogLevel[logLevel]}: ${message}`);
+                    console.log(`[${new Date().toISOString()}] ${LogLevel[logLevel]}: ${message}`);
                     break;
             }
         }
