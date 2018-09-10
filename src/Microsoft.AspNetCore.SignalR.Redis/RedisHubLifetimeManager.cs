@@ -143,7 +143,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             return PublishAsync(_channels.Group(groupName), message);
         }
 
-        public override Task SendGroupExceptAsync(string groupName, string methodName, object[] args, IReadOnlyList<string> excludedConnectionIds, CancellationToken cancellationToken = default)
+        public override async Task SendGroupExceptAsync(string groupName, string methodName, object[] args, IReadOnlyList<string> excludedConnectionIds, CancellationToken cancellationToken = default)
         {
             if (groupName == null)
             {
@@ -151,7 +151,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             }
 
             var message = _protocol.WriteInvocation(methodName, args, excludedConnectionIds);
-            return PublishAsync(_channels.Group(groupName), message);
+            await PublishAsync(_channels.Group(groupName), message);
         }
 
         public override Task SendUserAsync(string userId, string methodName, object[] args, CancellationToken cancellationToken = default)
@@ -160,7 +160,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             return PublishAsync(_channels.User(userId), message);
         }
 
-        public override Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+        public override async Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
         {
             if (connectionId == null)
             {
@@ -176,13 +176,14 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             if (connection != null)
             {
                 // short circuit if connection is on this server
-                return AddGroupAsyncCore(connection, groupName);
+                await AddGroupAsyncCore(connection, groupName);
+                return;
             }
 
-            return SendGroupActionAndWaitForAck(connectionId, groupName, GroupAction.Add);
+            await SendGroupActionAndWaitForAck(connectionId, groupName, GroupAction.Add);
         }
 
-        public override Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+        public override async Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
         {
             if (connectionId == null)
             {
@@ -198,10 +199,11 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             if (connection != null)
             {
                 // short circuit if connection is on this server
-                return RemoveGroupAsyncCore(connection, groupName);
+                await RemoveGroupAsyncCore(connection, groupName);
+                return;
             }
 
-            return SendGroupActionAndWaitForAck(connectionId, groupName, GroupAction.Remove);
+            await SendGroupActionAndWaitForAck(connectionId, groupName, GroupAction.Remove);
         }
 
         public override Task SendConnectionsAsync(IReadOnlyList<string> connectionIds, string methodName, object[] args, CancellationToken cancellationToken = default)
@@ -269,7 +271,7 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             await _bus.PublishAsync(channel, payload);
         }
 
-        private Task AddGroupAsyncCore(HubConnectionContext connection, string groupName)
+        private async Task AddGroupAsyncCore(HubConnectionContext connection, string groupName)
         {
             var feature = connection.Features.Get<IRedisFeature>();
             var groupNames = feature.Groups;
@@ -279,12 +281,12 @@ namespace Microsoft.AspNetCore.SignalR.Redis
                 // Connection already in group
                 if (!groupNames.Add(groupName))
                 {
-                    return Task.CompletedTask;
+                    return;
                 }
             }
 
             var groupChannel = _channels.Group(groupName);
-            return _groups.AddSubscriptionAsync(groupChannel, connection, SubscribeToGroupAsync);
+            await _groups.AddSubscriptionAsync(groupChannel, connection, SubscribeToGroupAsync);
         }
 
         /// <summary>
@@ -295,10 +297,10 @@ namespace Microsoft.AspNetCore.SignalR.Redis
         {
             var groupChannel = _channels.Group(groupName);
 
-            await _groups.RemoveSubscriptionAsync(groupChannel, connection, channelName =>
+            await _groups.RemoveSubscriptionAsync(groupChannel, connection, async channelName =>
             {
                 RedisLog.Unsubscribe(_logger, channelName);
-                return _bus.UnsubscribeAsync(channelName);
+                await _bus.UnsubscribeAsync(channelName);
             });
 
             var feature = connection.Features.Get<IRedisFeature>();
@@ -327,10 +329,10 @@ namespace Microsoft.AspNetCore.SignalR.Redis
         {
             var userChannel = _channels.User(connection.UserIdentifier);
 
-            return _users.RemoveSubscriptionAsync(userChannel, connection, channelName =>
+            return _users.RemoveSubscriptionAsync(userChannel, connection, async channelName =>
             {
                 RedisLog.Unsubscribe(_logger, channelName);
-                return _bus.UnsubscribeAsync(channelName);
+                await _bus.UnsubscribeAsync(channelName);
             });
         }
 
@@ -341,10 +343,10 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             _ackHandler.Dispose();
         }
 
-        private Task SubscribeToAll()
+        private void SubscribeToAll()
         {
             RedisLog.Subscribing(_logger, _channels.All);
-            return _bus.SubscribeAsync(_channels.All, async (c, data) =>
+            _bus.Subscribe(_channels.All, async (c, data) =>
             {
                 try
                 {
@@ -371,9 +373,9 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             });
         }
 
-        private Task SubscribeToGroupManagementChannel()
+        private void SubscribeToGroupManagementChannel()
         {
-            return _bus.SubscribeAsync(_channels.GroupManagement, async (c, data) =>
+            _bus.Subscribe(_channels.GroupManagement, async (c, data) =>
             {
                 try
                 {
@@ -406,10 +408,10 @@ namespace Microsoft.AspNetCore.SignalR.Redis
             });
         }
 
-        private Task SubscribeToAckChannel()
+        private void SubscribeToAckChannel()
         {
             // Create server specific channel in order to send an ack to a single server
-            return _bus.SubscribeAsync(_channels.Ack(_serverName), (c, data) =>
+            _bus.Subscribe(_channels.Ack(_serverName), (c, data) =>
             {
                 var ackId = _protocol.ReadAck((byte[])data);
 
@@ -433,10 +435,9 @@ namespace Microsoft.AspNetCore.SignalR.Redis
         {
             var userChannel = _channels.User(connection.UserIdentifier);
 
-            return _users.AddSubscriptionAsync(userChannel, connection, (channelName, subscriptions) =>
+            return _users.AddSubscriptionAsync(userChannel, connection, async (channelName, subscriptions) =>
             {
-                RedisLog.Subscribing(_logger, channelName);
-                return _bus.SubscribeAsync(channelName, async (c, data) =>
+                await _bus.SubscribeAsync(channelName, async (c, data) =>
                 {
                     try
                     {
@@ -533,9 +534,9 @@ namespace Microsoft.AspNetCore.SignalR.Redis
                             RedisLog.NotConnected(_logger);
                         }
 
-                        await SubscribeToAll();
-                        await SubscribeToGroupManagementChannel();
-                        await SubscribeToAckChannel();
+                        SubscribeToAll();
+                        SubscribeToGroupManagementChannel();
+                        SubscribeToAckChannel();
                     }
                 }
                 finally
