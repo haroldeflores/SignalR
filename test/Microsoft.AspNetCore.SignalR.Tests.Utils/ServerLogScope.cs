@@ -55,7 +55,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
                 // Create (or get) a logger with the same name as the server logger
                 // Call in the lock to avoid ODE where LoggerFactory could be disposed by the wrapped disposable
-                logger = _serverLoggers.GetOrAdd(write.LoggerName, loggerName => _loggerFactory.CreateLogger(loggerName));
+                logger = _serverLoggers.GetOrAdd(write.LoggerName, loggerName => _loggerFactory.CreateLogger("SERVER " + loggerName));
             }
 
             logger.Log(write.LogLevel, write.EventId, write.State, write.Exception, write.Formatter);
