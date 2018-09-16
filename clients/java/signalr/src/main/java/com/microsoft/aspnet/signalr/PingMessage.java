@@ -3,15 +3,9 @@
 
 package com.microsoft.aspnet.signalr;
 
-class PingMessage extends HubMessage
-{
-    private static PingMessage instance = new PingMessage();
+class PingMessage extends HubMessage {
 
-    private PingMessage()
-    {
-    }
-
-    public static PingMessage getInstance() {return instance;}
+    int type = HubMessageType.PING.value;
 
     @Override
     public HubMessageType getMessageType() {
