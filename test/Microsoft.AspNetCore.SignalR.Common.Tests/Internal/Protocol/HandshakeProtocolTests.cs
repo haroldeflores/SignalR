@@ -38,17 +38,6 @@ namespace Microsoft.AspNetCore.SignalR.Common.Tests.Internal.Protocol
             Assert.Equal(error, response.Error);
         }
 
-        [Theory]
-        [InlineData("{\"error\":\"\",\"minorVersion\":34}\u001e", 34)]
-        [InlineData("{\"error\":\"flump flump flump\",\"minorVersion\":112}\u001e", 112)]
-        public void ParsingResponseMessageGivesMinorVersion(string json, int version)
-        {
-            var message = new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(json));
-
-            Assert.True(HandshakeProtocol.TryParseResponseMessage(ref message, out var response));
-            Assert.Equal(version, response.MinorVersion);
-        }
-
         [Fact]
         public void ParsingHandshakeRequestNotCompleteReturnsFalse()
         {
@@ -61,11 +50,10 @@ namespace Microsoft.AspNetCore.SignalR.Common.Tests.Internal.Protocol
         [InlineData("42\u001e", "Unexpected JSON Token Type 'Integer'. Expected a JSON Object.")]
         [InlineData("\"42\"\u001e", "Unexpected JSON Token Type 'String'. Expected a JSON Object.")]
         [InlineData("null\u001e", "Unexpected JSON Token Type 'Null'. Expected a JSON Object.")]
-        [InlineData("{}\u001e", "Missing required property 'protocol'. Message content: {}")]
+        [InlineData("{}\u001e", "Missing required property 'protocol'.")]
         [InlineData("[]\u001e", "Unexpected JSON Token Type 'Array'. Expected a JSON Object.")]
-        [InlineData("{\"protocol\":\"json\"}\u001e", "Missing required property 'version'. Message content: {\"protocol\":\"json\"}")]
-        [InlineData("{\"version\":1}\u001e", "Missing required property 'protocol'. Message content: {\"version\":1}")]
-        [InlineData("{\"type\":4,\"invocationId\":\"42\",\"target\":\"foo\",\"arguments\":{}}\u001e", "Missing required property 'protocol'. Message content: {\"type\":4,\"invocationId\":\"42\",\"target\":\"foo\",\"arguments\":{}}")]
+        [InlineData("{\"protocol\":\"json\"}\u001e", "Missing required property 'version'.")]
+        [InlineData("{\"version\":1}\u001e", "Missing required property 'protocol'.")]
         [InlineData("{\"version\":\"123\"}\u001e", "Expected 'version' to be of type Integer.")]
         [InlineData("{\"protocol\":null,\"version\":123}\u001e", "Expected 'protocol' to be of type String.")]
         public void ParsingHandshakeRequestMessageThrowsForInvalidMessages(string payload, string expectedMessage)

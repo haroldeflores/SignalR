@@ -9,13 +9,12 @@ namespace Microsoft.AspNetCore.SignalR.Internal
     {
         internal static string BuildErrorMessage(string message, Exception exception, bool includeExceptionDetails)
         {
-            if (exception is HubException || includeExceptionDetails)
+            if (!includeExceptionDetails)
             {
-                return $"{message} {exception.GetType().Name}: {exception.Message}";
-
+                return message;
             }
 
-            return message;
+            return message + $" {exception.GetType().Name}: {exception.Message}";
         }
     }
 }

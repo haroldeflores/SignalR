@@ -12,7 +12,6 @@ export interface HandshakeRequestMessage {
 /** @private */
 export interface HandshakeResponseMessage {
     readonly error: string;
-    readonly minorVersion: number;
 }
 
 /** @private */
@@ -27,7 +26,7 @@ export class HandshakeProtocol {
         let messageData: string;
         let remainingData: any;
 
-        if (data instanceof ArrayBuffer || (typeof Buffer !== "undefined" && data instanceof Buffer)) {
+        if (data instanceof ArrayBuffer) {
             // Format is binary but still need to read JSON text from handshake response
             const binaryData = new Uint8Array(data);
             const separatorIndex = binaryData.indexOf(TextMessageFormat.RecordSeparatorCode);
