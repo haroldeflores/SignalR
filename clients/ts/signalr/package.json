@@ -37,11 +37,11 @@
   ],
   "devDependencies": {
     "es6-promise": "^4.2.2",
-    "@types/node": "^10.9.4",
+    "@types/websocket": "^0.0.40",
     "@types/eventsource": "^1.0.2"
   },
   "dependencies": {
-    "ws": "^6.0.0",
+    "websocket": "^1.0.26",
     "eventsource": "^1.0.7"
   }
 }
