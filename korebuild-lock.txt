@@ -1,2 +1,2 @@
-version:2.2.0-preview1-20180928.5
-commithash:43faa29f679f47b88689d645b39e6be5e0055d70
+version:3.0.0-alpha1-20181004.7
+commithash:27fabdaf2b1d4753c3d2749581694ca65d78f7f2
