@@ -29,7 +29,7 @@ namespace SignalRSamples
                 options.KeepAliveInterval = TimeSpan.FromSeconds(5);
             })
             .AddMessagePackProtocol();
-            //.AddStackExchangeRedis();
+            //.AddRedis();
 
             services.AddCors(o =>
             {
@@ -60,7 +60,6 @@ namespace SignalRSamples
                 routes.MapHub<DynamicChat>("/dynamic");
                 routes.MapHub<Chat>("/default");
                 routes.MapHub<Streaming>("/streaming");
-                routes.MapHub<UploadHub>("/uploading");
                 routes.MapHub<HubTChat>("/hubT");
             });
 
