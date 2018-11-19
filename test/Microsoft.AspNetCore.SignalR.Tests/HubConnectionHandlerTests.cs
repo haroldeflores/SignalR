@@ -4,7 +4,6 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
@@ -228,7 +227,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 var hubProtocolMock = new Mock<IHubProtocol>();
                 hubProtocolMock.Setup(m => m.Name).Returns("CustomProtocol");
 
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
 
                 using (var client = new TestClient(protocol: hubProtocolMock.Object))
                 {
@@ -258,7 +257,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 var hubProtocolMock = new Mock<IHubProtocol>();
                 hubProtocolMock.Setup(m => m.Name).Returns("CustomProtocol");
 
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
 
                 using (var client = new TestClient(protocol: new MessagePackHubProtocol()))
                 {
@@ -281,7 +280,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
                 var part1 = Encoding.UTF8.GetBytes("{\"protocol\": \"json\"");
                 var part2 = Encoding.UTF8.GetBytes(",\"version\": 1}");
                 var part3 = Encoding.UTF8.GetBytes("\u001e");
@@ -324,7 +323,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
                 var part1 = Encoding.UTF8.GetBytes("{\"type\":1, \"invocationId\":\"1\", ");
                 var part2 = Encoding.UTF8.GetBytes("\"target\": \"Echo\", \"arguments\"");
                 var part3 = Encoding.UTF8.GetBytes(":[\"hello\"]}\u001e");
@@ -367,7 +366,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
                 var payload = Encoding.UTF8.GetBytes("{\"protocol\": \"json\",\"version\": 1}\u001e{\"type\":1, \"invocationId\":\"1\", \"target\": \"Echo\", \"arguments\":[\"hello\"]}\u001e");
 
                 using (var client = new TestClient())
@@ -405,7 +404,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
 
                 using (var client = new TestClient())
                 {
@@ -430,7 +429,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                 hubProtocolMock.Setup(m => m.Name).Returns("json");
                 hubProtocolMock.Setup(m => m.Version).Returns(9001);
 
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
 
                 using (var client = new TestClient(protocol: hubProtocolMock.Object))
                 {
@@ -457,7 +456,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
             using (StartVerifiableLog(ExpectedErrors))
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
 
                 using (var client = new TestClient())
                 {
@@ -619,7 +618,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var client = new TestClient())
                 {
@@ -1096,7 +1095,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1172,7 +1171,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1213,7 +1212,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1256,7 +1255,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
 
             using (StartVerifiableLog(ExpectedErrors))
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(SimpleVoidReturningTypedHub), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(SimpleVoidReturningTypedHub), LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 {
@@ -1276,7 +1275,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1322,7 +1321,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1370,7 +1369,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient(userIdentifier: "userA"))
                 using (var secondClient = new TestClient(userIdentifier: "userB"))
@@ -1415,7 +1414,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1459,7 +1458,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1512,7 +1511,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1563,7 +1562,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1629,7 +1628,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient(userIdentifier: "userA"))
                 using (var secondClient = new TestClient(userIdentifier: "userB"))
@@ -1663,7 +1662,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(hubType, LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1696,7 +1695,7 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         {
             using (StartVerifiableLog())
             {
-                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), loggerFactory: LoggerFactory);
+                var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT), LoggerFactory);
 
                 using (var firstClient = new TestClient())
                 using (var secondClient = new TestClient())
@@ -1732,10 +1731,10 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             {
                 var protocol = HubProtocolHelpers.GetHubProtocol(protocolName);
 
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(null, LoggerFactory);
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<StreamingHub>>();
-            var invocationBinder = new Mock<IInvocationBinder>();
-            invocationBinder.Setup(b => b.GetStreamItemType(It.IsAny<string>())).Returns(typeof(string));
+                var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(null, LoggerFactory);
+                var connectionHandler = serviceProvider.GetService<HubConnectionHandler<StreamingHub>>();
+                var invocationBinder = new Mock<IInvocationBinder>();
+                invocationBinder.Setup(b => b.GetReturnType(It.IsAny<string>())).Returns(typeof(string));
 
                 using (var client = new TestClient(protocol: protocol, invocationBinder: invocationBinder.Object))
                 {
@@ -2690,93 +2689,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
         }
 
         [Fact]
-        public async Task UploadStringsToConcat()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.StreamingConcat), new StreamPlaceholder("id"));
-
-                foreach (var letter in new[] { "B", "E", "A", "N", "E", "D" })
-                {
-                    await client.SendHubMessageAsync(new StreamDataMessage("id", letter)).OrTimeout();
-                }
-
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id")).OrTimeout();
-                var result = (CompletionMessage)await client.ReadAsync().OrTimeout();
-
-                Assert.Equal("BEANED", result.Result);
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamedObjects()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.UploadArray), new StreamPlaceholder("id"));
-
-                var objects = new[] { new SampleObject("solo", 322), new SampleObject("ggez", 3145) };
-                foreach (var thing in objects)
-                {
-                    await client.SendHubMessageAsync(new StreamDataMessage("id", thing)).OrTimeout();
-                }
-
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id")).OrTimeout();
-                var response = (CompletionMessage)await client.ReadAsync().OrTimeout();
-                var result = ((JArray)response.Result).ToArray<object>();
-
-                Assert.Equal(objects[0].Foo, ((JContainer)result[0])["foo"]);
-                Assert.Equal(objects[0].Bar, ((JContainer)result[0])["bar"]);
-                Assert.Equal(objects[1].Foo, ((JContainer)result[1])["foo"]);
-                Assert.Equal(objects[1].Bar, ((JContainer)result[1])["bar"]);
-            }
-        }
-
-        [Fact]
-        public async Task UploadManyStreams()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                var ids = new[] { "0", "1", "2" };
-
-                foreach (string id in ids)
-                {
-                    await client.BeginUploadStreamAsync("invocation_"+id, nameof(MethodHub.StreamingConcat), new StreamPlaceholder(id));
-                }
-
-                var words = new[] { "zygapophyses", "qwerty", "abcd" };
-                var pos = new[] { 0, 0, 0 };
-                var order = new[] { 2, 2, 0, 2, 1, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1 };
-
-                foreach (var spot in order)
-                {
-                    await client.SendHubMessageAsync(new StreamDataMessage(spot.ToString(), words[spot][pos[spot]])).OrTimeout();
-                    pos[spot] += 1;
-                }
-
-                foreach (string id in new[] { "0", "2", "1" })
-                {
-                    await client.SendHubMessageAsync(new StreamCompleteMessage(id)).OrTimeout();
-                    var response = await client.ReadAsync().OrTimeout();
-                    Debug.Write(response);
-                    Assert.Equal(words[int.Parse(id)], ((CompletionMessage)response).Result);
-                }
-            }
-        }
-
-        [Fact]
         public async Task ConnectionAbortedIfSendFailsWithProtocolError()
         {
             bool ExpectedErrors(WriteContext writeContext)
@@ -2803,137 +2715,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
                     await client.Connected.OrTimeout();
                     await connectionHandlerTask.OrTimeout();
                 }
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamItemInvalidTypeAutoCasts()
-        {
-            // NOTE -- json.net is flexible here, and casts for us
-
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.StreamingConcat), new StreamPlaceholder("id")).OrTimeout();
-
-                // send integers that are then cast to strings
-                await client.SendHubMessageAsync(new StreamDataMessage("id", 5)).OrTimeout();
-                await client.SendHubMessageAsync(new StreamDataMessage("id", 10)).OrTimeout();
-
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id")).OrTimeout();
-                var response = (CompletionMessage)await client.ReadAsync().OrTimeout();
-                
-                Assert.Equal("510", response.Result);
-            }
-        }
-        
-        [Fact]
-        public async Task ServerReportsProtocolMinorVersion()
-        {
-            var testProtocol = new Mock<IHubProtocol>();
-            testProtocol.Setup(m => m.Name).Returns("CustomProtocol");
-            testProtocol.Setup(m => m.MinorVersion).Returns(112);
-            testProtocol.Setup(m => m.IsVersionSupported(It.IsAny<int>())).Returns(true);
-            testProtocol.Setup(m => m.TransferFormat).Returns(TransferFormat.Binary);
-            
-            var connectionHandler = HubConnectionHandlerTestUtils.GetHubConnectionHandler(typeof(HubT),
-                (services) => services.AddSingleton<IHubProtocol>(testProtocol.Object));
-
-            using (var client = new TestClient(protocol: testProtocol.Object))
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-
-                Assert.NotNull(client.HandshakeResponseMessage);
-                Assert.Equal(112, client.HandshakeResponseMessage.MinorVersion);
-
-                client.Dispose();
-                await connectionHandlerTask.OrTimeout();
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamItemInvalidType()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocationId", nameof(MethodHub.TestTypeCastingErrors), new StreamPlaceholder("channelId")).OrTimeout();
-
-                // client is running wild, sending strings not ints. 
-                // this error should be propogated to the user's HubMethod code
-                await client.SendHubMessageAsync(new StreamItemMessage("channelId", "not a number")).OrTimeout();
-                var response = await client.ReadAsync().OrTimeout();
-
-                Assert.Equal(typeof(CompletionMessage), response.GetType());
-                Assert.Equal("error identified and caught", (string)((CompletionMessage)response).Result);
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamItemInvalidId()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-            {
-                services.AddSignalR(options => options.EnableDetailedErrors = true);
-            });
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.SendHubMessageAsync(new StreamItemMessage("fake_id", "not a number")).OrTimeout();
-
-                // Client is breaking protocol by sending an invalid id, and should be closed.
-                var message = client.TryRead();
-                Assert.IsType<CloseMessage>(message);
-                Assert.Equal("Connection closed with an error. KeyNotFoundException: No stream with id 'fake_id' could be found.", ((CloseMessage)message).Error);
-            }
-        }
-
-        [Fact]
-        public async Task UploadStreamCompleteInvalidId()
-        {
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider(services =>
-            {
-                services.AddSignalR(options => options.EnableDetailedErrors = true);
-            });
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.SendHubMessageAsync(new StreamCompleteMessage("fake_id")).OrTimeout();
-
-                // Client is breaking protocol by sending an invalid id, and should be closed.
-                var message = client.TryRead();
-                Assert.IsType<CloseMessage>(message);
-                Assert.Equal("Connection closed with an error. KeyNotFoundException: No stream with id 'fake_id' could be found.", ((CloseMessage)message).Error);
-            }
-        }
-
-        public static string CustomErrorMessage = "custom error for testing ::::)";
-
-        [Fact]
-        public async Task UploadStreamCompleteWithError()
-        {
-
-            var serviceProvider = HubConnectionHandlerTestUtils.CreateServiceProvider();
-            var connectionHandler = serviceProvider.GetService<HubConnectionHandler<MethodHub>>();
-
-            using (var client = new TestClient())
-            {
-                var connectionHandlerTask = await client.ConnectAsync(connectionHandler).OrTimeout();
-                await client.BeginUploadStreamAsync("invocation", nameof(MethodHub.TestCustomErrorPassing), new StreamPlaceholder("id")).OrTimeout();
-                await client.SendHubMessageAsync(new StreamCompleteMessage("id", CustomErrorMessage)).OrTimeout();
-
-                var response = (CompletionMessage)await client.ReadAsync().OrTimeout();
-                Assert.True((bool)response.Result);
             }
         }
 
@@ -3085,17 +2866,6 @@ namespace Microsoft.AspNetCore.SignalR.Tests
             }
 
             public string GetUserId(HubConnectionContext connection) => _getUserId(connection);
-        }
-
-        private class SampleObject
-        {
-            public SampleObject(string foo, int bar)
-            {
-                Bar = bar;
-                Foo = foo;
-            }
-            public int Bar { get; }
-            public string Foo { get; }
         }
     }
 }

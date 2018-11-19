@@ -5,12 +5,12 @@ package com.microsoft.signalr;
 
 import java.util.concurrent.CancellationException;
 
-import io.reactivex.subjects.ReplaySubject;
-import io.reactivex.subjects.Subject;
+import io.reactivex.Single;
+import io.reactivex.subjects.SingleSubject;
 
 class InvocationRequest {
     private final Class<?> returnType;
-    private final Subject<Object> pendingCall = ReplaySubject.create();
+    private final SingleSubject<Object> pendingCall = SingleSubject.create();
     private final String invocationId;
 
     InvocationRequest(Class<?> returnType, String invocationId) {
@@ -19,19 +19,10 @@ class InvocationRequest {
     }
 
     public void complete(CompletionMessage completion) {
-        if (completion.getError() == null) {
-            if (completion.getResult() != null) {
-                pendingCall.onNext(completion.getResult());
-            }
-            pendingCall.onComplete();
+        if (completion.getResult() != null) {
+            pendingCall.onSuccess(completion.getResult());
         } else {
             pendingCall.onError(new HubException(completion.getError()));
-        }
-    }
-
-    public void addItem(StreamItem streamItem) {
-        if (streamItem.getResult() != null) {
-            pendingCall.onNext(streamItem.getResult());
         }
     }
 
@@ -43,7 +34,7 @@ class InvocationRequest {
         pendingCall.onError(new CancellationException("Invocation was canceled."));
     }
 
-    public Subject<Object> getPendingCall() {
+    public Single<Object> getPendingCall() {
         return pendingCall;
     }
 
